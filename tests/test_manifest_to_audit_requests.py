@@ -11,6 +11,7 @@ from manifest_to_audit_requests import (  # noqa: E402
     _extract_loan_facts,
     _known_client_job_ids,
     convert,
+    load_canonical_cross_reference_rules,
     resolve_bucket_key,
     resolve_bucket_key_with_s3_probe,
 )
@@ -691,6 +692,223 @@ def test_convert_never_uses_promissory_note_as_a_date_reference_source():
 
     req = next(r for r in audit_requests if r["document_type"] == "Appraisal Report")
     assert "reference_documents" not in req
+
+
+# -- canonical_doc_specs.json cross_references (load_canonical_cross_reference_rules) --
+#
+# predicted-conditions' own data/canonical_doc_specs.json may flag a spec
+# with a `cross_references` list naming other canonical doc_types it needs
+# to be checked against (e.g. "EMD Check" -> "Purchase Contract"/"Bank
+# Statement"). convert() can fold this in (read-only, by path, opt-in via
+# canonical_specs_path) alongside the hand-curated _CROSS_REFERENCE_RULES.
+
+
+@pytest.fixture
+def canonical_specs_file(tmp_path) -> Path:
+    data = {
+        "emd check": {
+            "items": [
+                {
+                    "text": "Amount must match the earnest money deposit disclosed on the purchase contract",
+                    "condition": None,
+                    "cross_references": ["purchase contract"],
+                },
+                {
+                    "text": "If the earnest money check has cleared the bank, bank statements must cover the period",
+                    "condition": None,
+                    "cross_references": ["bank statement"],
+                },
+                {
+                    "text": "a spec with no cross_references at all",
+                    "condition": None,
+                },
+            ]
+        },
+        "appraisal report": {
+            "items": [
+                {
+                    # Deliberately includes "promissory note" to prove it's
+                    # never mapped to anything real (see
+                    # _CANONICAL_CANDIDATE_TYPE_MAP's deliberate exclusion).
+                    "text": "The appraisal must be dated within 365 days of the Note date",
+                    "condition": None,
+                    "cross_references": ["mortgage note", "promissory note"],
+                },
+            ]
+        },
+    }
+    path = tmp_path / "canonical_doc_specs.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+@pytest.fixture
+def manifest_with_emd_docs() -> dict:
+    return {
+        "documents": [
+            {
+                "id": "emd-doc",
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b-emd/documents/emd-doc.pdf",
+                },
+            },
+            {
+                "id": "purchase-contract-doc",
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b-pc/documents/purchase-contract-doc.pdf",
+                },
+            },
+            {
+                "id": "bank-statement-doc",
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b-bs/documents/bank-statement-doc.pdf",
+                },
+            },
+        ]
+    }
+
+
+def test_load_canonical_cross_reference_rules_maps_known_candidates(canonical_specs_file):
+    rules = load_canonical_cross_reference_rules(canonical_specs_file)
+    assert rules[
+        "Amount must match the earnest money deposit disclosed on the purchase contract"
+    ] == ["Purchase Contract"]
+    assert rules[
+        "If the earnest money check has cleared the bank, bank statements must cover the period"
+    ] == ["Bank Statement"]
+    # "promissory note" is deliberately excluded (maps to None) -- only
+    # "mortgage note" survives.
+    assert rules["The appraisal must be dated within 365 days of the Note date"] == [
+        "Mortgage Note"
+    ]
+    # Specs with no cross_references at all simply aren't in the map.
+    assert "a spec with no cross_references at all" not in rules
+
+
+def test_load_canonical_cross_reference_rules_returns_empty_for_none_path():
+    assert load_canonical_cross_reference_rules(None) == {}
+
+
+def test_load_canonical_cross_reference_rules_returns_empty_for_missing_file(tmp_path):
+    assert load_canonical_cross_reference_rules(tmp_path / "does-not-exist.json") == {}
+
+
+def test_convert_attaches_multiple_canonical_references_for_different_specs(
+    manifest_with_emd_docs, canonical_specs_file
+):
+    """EMD Check has two different open specs that each need a DIFFERENT
+    reference document (Purchase Contract for the amount, Bank Statement
+    for cleared funds) -- both should be attached, unlike the hand-curated
+    _CROSS_REFERENCE_RULES' first-candidate-wins semantics."""
+    final_output = {
+        "document_requests": [
+            {
+                "document_type": "EMD Check",
+                "document_ids": ["emd-doc"],
+                "specifications_unsatisfied": [
+                    "Amount must match the earnest money deposit disclosed on the purchase contract",
+                    "If the earnest money check has cleared the bank, bank statements must cover the period",
+                ],
+            },
+            {
+                "document_type": "Purchase Contract",
+                "document_ids": ["purchase-contract-doc"],
+                "specifications_unsatisfied": ["some other spec"],
+            },
+            {
+                "document_type": "Bank Statement",
+                "document_ids": ["bank-statement-doc"],
+                "specifications_unsatisfied": ["some other spec"],
+            },
+        ]
+    }
+
+    audit_requests = convert(
+        final_output,
+        manifest_with_emd_docs,
+        document_type=None,
+        canonical_specs_path=canonical_specs_file,
+    )
+
+    emd_req = next(r for r in audit_requests if r["document_type"] == "EMD Check")
+    labels = {ref["label"] for ref in emd_req["reference_documents"]}
+    assert labels == {"Purchase Contract", "Bank Statement"}
+
+
+def test_convert_omits_canonical_references_when_path_not_given(manifest_with_emd_docs):
+    """Exact prior behavior preserved when canonical_specs_path is omitted
+    (default None) -- no reference_documents at all, since "EMD Check" has
+    no entry in the hand-curated _CROSS_REFERENCE_RULES either."""
+    final_output = {
+        "document_requests": [
+            {
+                "document_type": "EMD Check",
+                "document_ids": ["emd-doc"],
+                "specifications_unsatisfied": [
+                    "Amount must match the earnest money deposit disclosed on the purchase contract",
+                ],
+            },
+            {
+                "document_type": "Purchase Contract",
+                "document_ids": ["purchase-contract-doc"],
+                "specifications_unsatisfied": ["some other spec"],
+            },
+        ]
+    }
+
+    audit_requests = convert(final_output, manifest_with_emd_docs, document_type=None)
+
+    emd_req = next(r for r in audit_requests if r["document_type"] == "EMD Check")
+    assert "reference_documents" not in emd_req
+
+
+def test_convert_merges_hand_curated_and_canonical_references_without_duplicates(
+    canonical_specs_file,
+):
+    """A document_type covered by BOTH _CROSS_REFERENCE_RULES and the
+    canonical map (Appraisal Report -> Mortgage Note via both sources)
+    ends up with exactly one reference, not two copies."""
+    manifest = {
+        "documents": [
+            {
+                "id": "appraisal-doc",
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b-appraisal/documents/appraisal-doc.pdf",
+                },
+            },
+            {
+                "id": "note-doc",
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b-note/documents/note-doc.pdf",
+                },
+                "category": {"category_name": "Mortgage Note"},
+            },
+        ]
+    }
+    final_output = {
+        "document_requests": [
+            {
+                "document_type": "Appraisal Report",
+                "document_ids": ["appraisal-doc"],
+                "specifications_unsatisfied": [
+                    "The appraisal must be dated within 365 days of the Note date"
+                ],
+            },
+        ]
+    }
+
+    audit_requests = convert(
+        final_output, manifest, document_type=None, canonical_specs_path=canonical_specs_file
+    )
+
+    req = audit_requests[0]
+    assert len(req["reference_documents"]) == 1
+    assert req["reference_documents"][0]["label"] == "Mortgage Note"
 
 
 # -- `loan_facts` extraction (_extract_loan_facts / convert()'s wiring) ----

@@ -286,6 +286,120 @@ def resolve_bucket_key_with_s3_probe(
     raise original_exc
 
 
+# Canonical-spec-driven cross-references (2026-12-10, round-2 follow-up):
+# predicted-conditions' OWN engine already has a richer, data-driven
+# version of this same idea -- every item in ITS
+# data/canonical_doc_specs.json may carry a `cross_references` list
+# (consumed by tools/doc_rules.py's `guideline_cross_reference_map()` /
+# tools/merger_tools.py's `run_satisfaction_pass`) naming the OTHER
+# canonical doc_type(s) a given spec needs to be checked against -- e.g.
+# "EMD Check" -> "Amount must match the earnest money deposit disclosed on
+# the purchase contract" is flagged with `cross_references: ["purchase
+# contract"]` there. The hand-curated `_CROSS_REFERENCE_RULES` dict below
+# was built independently (one real pattern found by reading live audit
+# results) and only covers ~9 document_types; predicted-conditions'
+# existing, already-production-validated list covers 15+ document_types
+# and ~30 distinct specs, including "EMD Check" -> "Purchase Contract" /
+# "Bank Statement" -- directly relevant to the EMD false-pass problem
+# described in the round-6 accuracy report (SBIQ-4276).
+#
+# Rather than hand-copying each one (error-prone, and would drift out of
+# sync the moment predicted-conditions' own file changes), this loads
+# that file directly (by path, read-only, never imported as code --
+# predicted-conditions is a different repo/package, see this module's own
+# docstring) and folds its per-spec candidate lists in alongside
+# `_CROSS_REFERENCE_RULES` in `convert()`. Opt-in via `--canonical-specs`
+# (mirrors `--probe-s3`'s pattern) so this script has zero dependency on
+# predicted-conditions' checkout existing at all unless the caller asks
+# for it.
+#
+# Candidate names in that file are lowercase, informal strings (e.g.
+# "purchase contract", "mortgage note") -- `_CANONICAL_CANDIDATE_TYPE_MAP`
+# below maps each one actually seen in the 4 real loans' `cross_references`
+# values to the real Title-Case `document_type` string predicted-
+# conditions' own `document_requests`/manifest categories use. Candidates
+# with no confirmed safe mapping are deliberately left OUT (mapped to
+# None, see the dict below) rather than guessed:
+#   - "promissory note": deliberately NEVER mapped to anything (matches
+#     `_CROSS_REFERENCE_RULES`' own existing exclusion two sections below)
+#     -- real-data analysis already confirmed loan3's only "Promissory
+#     Note" entry is a mismatched document (a different borrower's note),
+#     so blindly wiring this up would feed wrong dates into every loan
+#     with the same mix-up.
+#   - "trust documents", "deed of trust", "form 1040", "credit supplement":
+#     none of these appear as a resolvable `document_type` in any of the 4
+#     real loans' `document_requests` or manifest categories checked --
+#     left unmapped (None) rather than guessed; a caller whose loan DOES
+#     have one of these can extend the map once that's confirmed for real
+#     data, same standard as every other entry in this file.
+_CANONICAL_CANDIDATE_TYPE_MAP: dict[str, str | None] = {
+    "mortgage note": "Mortgage Note",  # already a _MANIFEST_ONLY_REFERENCE_TYPES entry
+    "promissory note": None,  # deliberate exclusion, see comment above
+    "appraisal report": "Appraisal Report",
+    "loan application (1003)": "Initial Loan Application (1003)",
+    "hazard insurance": "Hazard Insurance",
+    "credit report": "Credit Report",
+    "title commitment": "Title Commitment",
+    "bank statement": "Bank Statement",
+    "payoff statement": "Payoff Statement",
+    "purchase contract": "Purchase Contract",
+    "emd check": "EMD Check",
+    "profit and loss": "Profit and Loss",
+    "operating or partnership agreement": "Operating Or Partnership Agreement",
+    "certificate of good standing": "Certificate Of Good Standing",
+    "federal tax id number": "Federal EIN",
+    "trust documents": None,
+    "deed of trust": None,
+    "form 1040": None,
+    "credit supplement": None,
+}
+
+
+def load_canonical_cross_reference_rules(canonical_specs_path) -> dict[str, list[str]]:
+    """Read predicted-conditions' own `data/canonical_doc_specs.json` (by
+    path -- read-only, no import, see module docstring) and return
+    `{spec_text: [real document_type candidates]}` flattened across every
+    canonical doc_type entry that has at least one item with a
+    `cross_references` list.
+
+    Matched against an `AuditRequest`'s specs by EXACT text (same method
+    `convert()` already uses to match auditor verdicts back to specs
+    elsewhere in this pipeline) since engine-generated `specifications`
+    text is copied verbatim from this same file's `text` field -- see
+    `tools/doc_rules.py::guideline_canonical_specs()` in predicted-
+    conditions.
+
+    Returns {} if `canonical_specs_path` is None or the file can't be
+    read/parsed -- always safe to call unconditionally; this is
+    supplementary, opt-in enrichment, not a hard dependency."""
+    if not canonical_specs_path:
+        return {}
+    try:
+        data = json.loads(Path(canonical_specs_path).read_text())
+    except (OSError, ValueError):
+        return {}
+
+    out: dict[str, list[str]] = {}
+    for entry in data.values():
+        if not isinstance(entry, dict):
+            continue
+        for item in entry.get("items", []) or []:
+            if not isinstance(item, dict):
+                continue
+            text = item.get("text")
+            refs = item.get("cross_references")
+            if not text or not refs:
+                continue
+            mapped = [
+                _CANONICAL_CANDIDATE_TYPE_MAP.get(str(ref).strip().lower())
+                for ref in refs
+            ]
+            mapped = [m for m in mapped if m]
+            if mapped:
+                out[text] = mapped
+    return out
+
+
 # Cross-document comparison (2026-12-10, "closes more of the 50% gap"
 # follow-up): some specifications ask one document to be checked against a
 # fact that lives in another document's prose, not any structured
@@ -472,13 +586,18 @@ def _as_audit_key(resolved: list[tuple[str, str]]) -> tuple[str, str | list[str]
 
 
 def _build_reference_index(
-    raw_requests: list[dict], manifest: dict, s3_client=None
+    raw_requests: list[dict],
+    manifest: dict,
+    s3_client=None,
+    canonical_rules: dict[str, list[str]] | None = None,
 ) -> dict[str, tuple[str, str | list[str]]]:
     """document_type -> resolved (bucket, key) for every document_type
-    that appears as a value anywhere in `_CROSS_REFERENCE_RULES` -- built
-    from ALL requests (not filtered by `--document-type`), so a reference
-    source document is available even when the caller only asked to
-    convert a different, unrelated document_type.
+    that appears as a value anywhere in `_CROSS_REFERENCE_RULES`, or (when
+    `canonical_rules` is given -- see `load_canonical_cross_reference_rules()`)
+    as a mapped candidate for any spec actually present in `raw_requests`.
+    Built from ALL requests (not filtered by `--document-type`), so a
+    reference source document is available even when the caller only
+    asked to convert a different, unrelated document_type.
 
     Candidate types in `_MANIFEST_ONLY_REFERENCE_TYPES` are resolved
     directly from the manifest's own `category.category_name` instead,
@@ -486,6 +605,11 @@ def _build_reference_index(
     that constant's docstring) -- there is no `document_ids` list on any
     `raw_requests` entry to read for them."""
     needed_types = {dt for candidates in _CROSS_REFERENCE_RULES.values() for dt in candidates}
+    if canonical_rules:
+        for req in raw_requests:
+            for spec in req.get("specifications_unsatisfied", req.get("specifications", [])):
+                for candidate in canonical_rules.get(_spec_text(spec), []):
+                    needed_types.add(candidate)
     index: dict[str, tuple[str, str | list[str]]] = {}
     for dt in needed_types & _MANIFEST_ONLY_REFERENCE_TYPES:
         doc_ids = _find_manifest_document_ids_by_category(manifest, dt)
@@ -588,6 +712,7 @@ def convert(
     document_type: str | None,
     s3_client=None,
     eligibility: dict | None = None,
+    canonical_specs_path=None,
 ) -> list[dict]:
     """`s3_client` is optional (default None, exact prior pure/offline
     behavior) -- pass a boto3 S3 client (see `main()`'s `--probe-s3`) to
@@ -601,7 +726,10 @@ def convert(
     Also attaches `reference_documents` (see `ocr_auditor/contracts.py`'s
     `ReferenceDocument`) for document_types covered by
     `_CROSS_REFERENCE_RULES` above, when the matching reference source is
-    present and resolvable in this same loan."""
+    present and resolvable in this same loan. `canonical_specs_path`
+    (optional, see `main()`'s `--canonical-specs`) additionally folds in
+    predicted-conditions' own per-spec `cross_references` -- see
+    `load_canonical_cross_reference_rules()` above."""
     raw_requests = (
         final_output["document_requests"]
         if isinstance(final_output, dict) and "document_requests" in final_output
@@ -611,7 +739,10 @@ def convert(
     loan_facts = _extract_loan_facts(
         final_output if isinstance(final_output, dict) else {}, eligibility
     )
-    reference_index = _build_reference_index(raw_requests, manifest, s3_client)
+    canonical_rules = load_canonical_cross_reference_rules(canonical_specs_path)
+    reference_index = _build_reference_index(
+        raw_requests, manifest, s3_client, canonical_rules=canonical_rules
+    )
 
     audit_requests = []
     for req in raw_requests:
@@ -638,16 +769,45 @@ def convert(
                 keys_by_bucket[bucket] = []
             keys_by_bucket[bucket].append(key)
 
+        # Two independent reference-candidate sources, each with its own
+        # semantics, merged into one deduplicated (by label) list:
+        #   1. The hand-curated `_CROSS_REFERENCE_RULES`, keyed by this
+        #      request's whole document_type -- "first available
+        #      candidate wins" (unchanged from before canonical_rules
+        #      existed, see that break below).
+        #   2. Per spec actually on THIS request, whatever predicted-
+        #      conditions' own canonical_doc_specs.json `cross_references`
+        #      resolves to (see `canonical_rules` /
+        #      `load_canonical_cross_reference_rules()`) -- ALL resolvable
+        #      candidates are attached (not first-wins), since different
+        #      specs on the same request can legitimately need different
+        #      reference documents (e.g. "EMD Check" needs the Purchase
+        #      Contract for its amount spec AND the Bank Statement for its
+        #      cleared-funds spec -- two different facts, two different
+        #      sources).
         reference_documents = []
-        for candidate_type in _CROSS_REFERENCE_RULES.get(req_doc_type, []):
+        seen_labels: set[str] = set()
+
+        def _add_reference(candidate_type: str) -> bool:
             ref = reference_index.get(candidate_type)
-            if ref is not None:
-                ref_bucket, ref_key = ref
-                label = _REFERENCE_LABEL_OVERRIDES.get(candidate_type, candidate_type)
-                reference_documents.append(
-                    {"label": label, "bucket": ref_bucket, "key": ref_key}
-                )
+            if ref is None:
+                return False
+            ref_bucket, ref_key = ref
+            label = _REFERENCE_LABEL_OVERRIDES.get(candidate_type, candidate_type)
+            if label in seen_labels:
+                return True
+            seen_labels.add(label)
+            reference_documents.append({"label": label, "bucket": ref_bucket, "key": ref_key})
+            return True
+
+        for candidate_type in _CROSS_REFERENCE_RULES.get(req_doc_type, []):
+            if _add_reference(candidate_type):
                 break  # first available candidate wins, see rule docstring
+
+        if canonical_rules:
+            for spec_text in specs:
+                for candidate_type in canonical_rules.get(spec_text, []):
+                    _add_reference(candidate_type)  # attach every resolvable one, no break
 
         for bucket in buckets_in_order:
             keys = keys_by_bucket[bucket]
@@ -724,6 +884,20 @@ def main() -> None:
             "docstring. Requires TASK_TILE_S3_ACCESS_KEY/TASK_TILE_S3_SECRET_KEY."
         ),
     )
+    parser.add_argument(
+        "--canonical-specs",
+        type=Path,
+        default=None,
+        help=(
+            "Optional path to predicted-conditions' own "
+            "data/canonical_doc_specs.json -- additionally folds in ITS "
+            "per-spec `cross_references` (see "
+            "load_canonical_cross_reference_rules()) alongside this "
+            "script's own hand-curated _CROSS_REFERENCE_RULES. Read-only, "
+            "no import; omit to leave reference_documents exactly as "
+            "before this feature existed."
+        ),
+    )
     args = parser.parse_args()
 
     final_output = json.loads(args.final_output.read_text())
@@ -732,7 +906,12 @@ def main() -> None:
 
     s3_client = _build_s3_client() if args.probe_s3 else None
     audit_requests = convert(
-        final_output, manifest, args.document_type, s3_client=s3_client, eligibility=eligibility
+        final_output,
+        manifest,
+        args.document_type,
+        s3_client=s3_client,
+        eligibility=eligibility,
+        canonical_specs_path=args.canonical_specs,
     )
 
     out = json.dumps({"audit_requests": audit_requests}, indent=2)
