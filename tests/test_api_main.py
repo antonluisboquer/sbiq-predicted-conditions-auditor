@@ -3,6 +3,8 @@ auth check (api/main.py's `_check_api_key`), since the Function URL is
 deployed with FunctionUrlAuthType.NONE and relies entirely on this
 app-level check (see infra/stacks/ocr_auditor_stack.py)."""
 
+import json
+
 import pytest
 
 import api.main as api_main
@@ -78,3 +80,39 @@ def test_handler_proceeds_past_auth_for_raw_dict_invoke(monkeypatch):
     monkeypatch.setenv("API_KEY", "correct-key")
     resp = api_main.handler({"audit_requests": []})
     assert resp["statusCode"] != 401
+
+
+def test_handler_logs_the_incoming_audit_requests(monkeypatch, caplog):
+    """Real production inputs must be recoverable from CloudWatch after the
+    fact -- a real call once couldn't be traced back to its input at all
+    (see api/main.py's comment above this log line). Safe to log in full:
+    an AuditRequest only ever carries bucket/key references and
+    specification text, never OCR content or credentials."""
+    monkeypatch.setenv("API_KEY", "correct-key")
+    event = {
+        "headers": {"x-api-key": "correct-key"},
+        "body": json.dumps(
+            {
+                "audit_requests": [
+                    {
+                        "bucket": "tasktile-staging",
+                        "key": ["a/b/c.txt", "a/b/d.txt"],
+                        "document_type": "Bank Statement",
+                        "specifications_unsatisfied": ["spec A", "spec B"],
+                        "borrower": "primary",
+                    }
+                ]
+            }
+        ),
+    }
+
+    with caplog.at_level("INFO"):
+        api_main.handler(event)
+
+    log_messages = " ".join(r.message for r in caplog.records)
+    assert "audit_requests received (count=1)" in log_messages
+    assert "Bank Statement" in log_messages
+    assert '"a/b/c.txt"' in log_messages
+    assert '"a/b/d.txt"' in log_messages
+    assert "spec A" in log_messages
+    assert "primary" in log_messages

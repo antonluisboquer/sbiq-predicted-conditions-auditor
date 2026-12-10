@@ -8,6 +8,11 @@ Expects a JSON event body of the form:
         {
           "bucket": "tasktile-staging",
           "key": "clients/.../ocr/<document_id>.txt",
+          # ^ OR a list of keys when the same document_type was OCR'd into
+          # multiple separate artifacts (e.g. a multi-file Bank Statement):
+          # "key": ["clients/.../ocr/<id-1>.txt", "clients/.../ocr/<id-2>.txt"]
+          # -- all are fetched and combined into one document before
+          # judging; see contracts.py's AuditKey docstring.
           "document_type": "Appraisal Report",
           "specifications_unsatisfied": ["spec 1", "spec 2", ...],
           "borrower": "primary"  # optional; "primary" | "coborrower" | omitted.
@@ -119,6 +124,19 @@ def handler(event, context=None):
     except Exception as exc:  # noqa: BLE001
         return _error_response(400, f"invalid audit_requests: {exc}")
 
+    # Logged so a real caller's (e.g. predicted-conditions) actual input is
+    # recoverable from CloudWatch after the fact -- hit exactly this gap
+    # once already (a real production call couldn't be traced back to its
+    # input at all, see git log). Safe to log in full: an AuditRequest only
+    # ever carries S3 bucket/key references and specification/policy text,
+    # never OCR document content or credentials -- unlike the AuditReport
+    # response below, there's genuinely nothing sensitive here to redact.
+    logger.info(
+        "audit_requests received (count=%d): %s",
+        len(audit_requests),
+        json.dumps([r.model_dump() for r in audit_requests]),
+    )
+
     try:
         if OCR_SOURCE_BUCKET_ROLE_ARN:
             fetcher = S3OCRTextFetcher(role_arn=OCR_SOURCE_BUCKET_ROLE_ARN)
@@ -133,6 +151,12 @@ def handler(event, context=None):
     except Exception as exc:  # noqa: BLE001
         logger.exception("audit run failed")
         return _error_response(500, f"audit run failed: {exc}")
+
+    # Mirrors the request log above -- recoverable after the fact without
+    # needing to re-run anything. `verdicts[].evidence_quote` can include
+    # verbatim OCR excerpts, which is the whole point of this field (it's
+    # meant to be human-reviewable), so still not treated as sensitive here.
+    logger.info("audit report generated: %s", report.model_dump_json())
 
     return {
         "statusCode": 200,

@@ -81,6 +81,56 @@ def test_load_secrets_only_runs_once(monkeypatch):
     mock_boto.assert_called_once()
 
 
+def test_secret_keys_includes_openai_fallback_key():
+    """OPENAI_API_KEY (ocr_auditor/judge.py's cross-provider fallback) must
+    be hydrated the same way as the other secrets -- it's optional (missing
+    just disables the fallback) but needs to actually reach os.environ when
+    it IS set in Secrets Manager."""
+    assert "OPENAI_API_KEY" in secrets_module.SECRET_KEYS
+
+
+def test_load_secrets_hydrates_openai_api_key(monkeypatch):
+    mod = _reload()
+    monkeypatch.setenv("AGENT_SECRETS_ARN", "arn:aws:secretsmanager:fake")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.get_secret_value.return_value = {
+        "SecretString": json.dumps({"OPENAI_API_KEY": "sk-openai-fake"})
+    }
+
+    with patch("boto3.client", return_value=fake_client):
+        mod.load_secrets()
+
+    import os
+
+    assert os.environ["OPENAI_API_KEY"] == "sk-openai-fake"
+
+
+def test_secret_keys_includes_openrouter_key():
+    """OPENROUTER_API_KEY (ocr_auditor/judge.py's third primary-provider
+    escape hatch) must be hydrated the same way as the other secrets."""
+    assert "OPENROUTER_API_KEY" in secrets_module.SECRET_KEYS
+
+
+def test_load_secrets_hydrates_openrouter_api_key(monkeypatch):
+    mod = _reload()
+    monkeypatch.setenv("AGENT_SECRETS_ARN", "arn:aws:secretsmanager:fake")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.get_secret_value.return_value = {
+        "SecretString": json.dumps({"OPENROUTER_API_KEY": "sk-or-fake"})
+    }
+
+    with patch("boto3.client", return_value=fake_client):
+        mod.load_secrets()
+
+    import os
+
+    assert os.environ["OPENROUTER_API_KEY"] == "sk-or-fake"
+
+
 def test_load_secrets_handles_fetch_error_gracefully(monkeypatch):
     mod = _reload()
     monkeypatch.setenv("AGENT_SECRETS_ARN", "arn:aws:secretsmanager:fake")

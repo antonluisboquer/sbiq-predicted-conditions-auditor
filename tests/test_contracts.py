@@ -61,3 +61,87 @@ def test_audit_request_specifications_unsatisfied_takes_precedence():
     }
     req = AuditRequest.model_validate(raw)
     assert req.specifications_unsatisfied == ["spec A"]
+
+
+# --- `key` as a list (multi-artifact documents) -----------------------------
+
+
+def test_audit_request_accepts_single_string_key():
+    req = AuditRequest(bucket="tasktile-staging", key="a/b/c.txt")
+    assert req.key == "a/b/c.txt"
+    assert req.keys == ["a/b/c.txt"]
+
+
+def test_audit_request_accepts_list_of_keys():
+    req = AuditRequest(bucket="tasktile-staging", key=["a/b/c.txt", "a/b/d.txt"])
+    assert req.key == ["a/b/c.txt", "a/b/d.txt"]
+    assert req.keys == ["a/b/c.txt", "a/b/d.txt"]
+
+
+def test_audit_request_rejects_empty_key_list():
+    with pytest.raises(ValidationError):
+        AuditRequest(bucket="tasktile-staging", key=[])
+
+
+# --- `loan_facts` (loan-level context for cross-document specs) -----------
+
+
+def test_audit_request_loan_facts_defaults_to_none():
+    req = AuditRequest(bucket="tasktile-staging", key="a/b/c.txt")
+    assert req.loan_facts is None
+
+
+def test_audit_request_accepts_loan_facts():
+    req = AuditRequest(
+        bucket="tasktile-staging",
+        key="a/b/c.txt",
+        loan_facts={
+            "borrower_names": ["Rosa Maria Mora Perez"],
+            "property_address": "15785 Mandan Rd, Apple Valley, CA 92307",
+            "loan_amount": 480000,
+        },
+    )
+    assert req.loan_facts["loan_amount"] == 480000
+    assert req.loan_facts["borrower_names"] == ["Rosa Maria Mora Perez"]
+
+
+# --- `reference_documents` (cross-document context for the judge) ---------
+
+
+def test_audit_request_reference_documents_defaults_to_none():
+    req = AuditRequest(bucket="tasktile-staging", key="a/b/c.txt")
+    assert req.reference_documents is None
+
+
+def test_audit_request_accepts_reference_documents():
+    req = AuditRequest(
+        bucket="tasktile-staging",
+        key="a/b/c.txt",
+        reference_documents=[
+            {
+                "label": "Title Commitment",
+                "bucket": "tasktile-staging",
+                "key": "a/b/title-commitment.txt",
+            }
+        ],
+    )
+    assert len(req.reference_documents) == 1
+    ref = req.reference_documents[0]
+    assert ref.label == "Title Commitment"
+    assert ref.bucket == "tasktile-staging"
+    assert ref.key == "a/b/title-commitment.txt"
+
+
+def test_audit_request_reference_documents_accepts_list_shaped_key():
+    req = AuditRequest(
+        bucket="tasktile-staging",
+        key="a/b/c.txt",
+        reference_documents=[
+            {
+                "label": "Title Commitment",
+                "bucket": "tasktile-staging",
+                "key": ["a/b/part1.txt", "a/b/part2.txt"],
+            }
+        ],
+    )
+    assert req.reference_documents[0].key == ["a/b/part1.txt", "a/b/part2.txt"]

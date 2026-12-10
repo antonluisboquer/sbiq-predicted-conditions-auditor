@@ -41,6 +41,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # Keep in sync with ocr_auditor/secrets.py:SECRET_KEYS.
 SECRET_KEYS = [
     "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
     "TASK_TILE_S3_ACCESS_KEY",
     "TASK_TILE_S3_SECRET_KEY",
     "API_KEY",
@@ -139,7 +141,58 @@ class OcrAuditorStack(Stack):
             architecture=lambda_.Architecture.ARM_64,
             environment={
                 "AGENT_SECRETS_ARN": agent_secrets.secret_arn,
+                # No longer the default primary -- see OPENROUTER_MODEL /
+                # PRIMARY_PROVIDER below. Still the Anthropic safety-net
+                # model used if OpenRouter can't be reached, or if
+                # PRIMARY_PROVIDER=anthropic is pinned explicitly.
                 "AUDITOR_MODEL": _deploy_env("AUDITOR_MODEL", "claude-sonnet-4-5-20250929"),
+                # Tier 2 cross-provider fallback (ocr_auditor/judge.py),
+                # only ever invoked if the primary call fails with a
+                # retryable/overload-shaped error AND the primary is
+                # Anthropic (default fallthrough, or an explicit
+                # PRIMARY_PROVIDER=anthropic pin) AND OPENAI_API_KEY is set
+                # in Secrets Manager (see ocr_auditor/secrets.py). Does NOT
+                # apply while OpenRouter (gpt-5.6-luna) is the default
+                # primary -- see judge.py's note above DEFAULT_MODEL.
+                # Harmless to set even if the key isn't present -- fallback
+                # stays fully disabled either way.
+                "OPENAI_FALLBACK_MODEL": _deploy_env("OPENAI_FALLBACK_MODEL", "gpt-5.1"),
+                # "low" confirmed working and fast for this fallback's use
+                # case (it's a rare last-resort path, not the everyday
+                # model) -- see ocr_auditor/judge.py's _get_fallback_llm().
+                "OPENAI_REASONING_EFFORT": _deploy_env("OPENAI_REASONING_EFFORT", "low"),
+                # DEFAULT PRIMARY PROVIDER (ocr_auditor/judge.py's
+                # _get_openrouter_llm()) -- an OpenAI-API-compatible proxy,
+                # independent of both ANTHROPIC_API_KEY and
+                # OPENAI_API_KEY. See OPENROUTER_API_KEY in Secrets Manager
+                # (ocr_auditor/secrets.py) -- harmless to set these even if
+                # that key isn't present, same as the OpenAI fallback above.
+                #
+                # ⚠️ UNVERIFIED whether this OpenRouter workspace's
+                # guardrail allowlists "openai/gpt-5.6-luna" -- it was
+                # previously confirmed (2026-11-19) to only allowlist
+                # "anthropic/claude-sonnet-5.5" ("anthropic/claude-sonnet-4.5"
+                # got a 404, "0 endpoints... matching your guardrail
+                # restrictions"). Check
+                # https://openrouter.ai/workspaces/predicted-conditions/guardrails
+                # and/or run one real end-to-end call before trusting this
+                # in prod. See ocr_auditor/judge.py's OPENROUTER_MODEL.
+                "OPENROUTER_MODEL": _deploy_env("OPENROUTER_MODEL", "openai/gpt-5.6-luna"),
+                "OPENROUTER_MAX_TOKENS": _deploy_env("OPENROUTER_MAX_TOKENS", "8192"),
+                "OPENROUTER_REASONING_EFFORT": _deploy_env("OPENROUTER_REASONING_EFFORT", "low"),
+                # Escape-hatch override (ocr_auditor/judge.py's
+                # _primary_provider_mode()) -- normally "" (runs on
+                # OpenRouter/gpt-5.6-luna, the default primary, as above).
+                # Set to "anthropic" or "openai" here (or via a direct `aws
+                # lambda update-function-configuration` for an instant,
+                # no-redeploy flip) to run entirely on that provider
+                # instead, e.g. if the OpenRouter guardrail rejects
+                # gpt-5.6-luna or its key goes stale. Having both options
+                # matters: if whichever one you flip to also has a stale
+                # key, you still have the other to try instead of being
+                # fully down (this happened once already -- see
+                # judge.py's _get_openrouter_llm() docstring).
+                "PRIMARY_PROVIDER": _deploy_env("PRIMARY_PROVIDER", ""),
                 # NOT "AWS_REGION" -- that name is reserved by the Lambda
                 # runtime and always gets force-set to wherever this
                 # function itself is deployed (see ocr_fetcher.py). This is

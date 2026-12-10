@@ -39,16 +39,116 @@ verbatim excerpt from the OCR text (not a paraphrase).
 exhibit labels, or page references that strongly imply the images are \
 present, that counts as evidence for "satisfied"; if there's no such \
 indication at all, use "unsatisfied" with low confidence rather than a \
-guess either way.
+guess either way. A handwritten signature is the same category: OCR text \
+can capture a printed signature-line LABEL (e.g. "Authorized \
+Representative", "Signature of Insured") without being able to confirm \
+whether an actual signature mark is present next to it. If the text gives \
+no way to tell whether a signature line was actually signed (as opposed \
+to clearly stating it wasn't, or showing the field left conspicuously \
+blank), use "unsatisfied" with LOW confidence (this genuinely can't be \
+told from OCR text) rather than a confident "unsatisfied" that would \
+wrongly imply the document itself proves no signature exists.
+- Whole GROUPS of specifications can become inapplicable together, not \
+just individually-worded conditional ones. Concretely: when the document \
+being judged is itself a flood zone/hazard DETERMINATION (e.g. a FEMA \
+"Standard Flood Hazard Determination Form") and its own text states the \
+property is NOT in a Special Flood Hazard Area (so flood insurance is \
+NOT legally required under the Flood Disaster Protection Act), that single \
+fact makes EVERY specification about the flood insurance ITSELF or ITS \
+EVIDENCE inapplicable as a GROUP — not just ones phrased as "Evidence of \
+Insurance must show ___" (Policy Number, Loan Number, Insurance Agent \
+information, Effective/expiration dates, Premium Amount, Coverage amount, \
+Loss payee clause, signed-and-dated-by-agent), but ALSO ones about the \
+policy's own characteristics, e.g. "the flood insurance policy must be a \
+standard NFIP policy or an equivalent private policy", "flood insurance \
+must be maintained for the life of the loan", "individual policy must \
+list all persons holding title", etc. — even though each is phrased as a \
+flat imperative with no "if"/"when" in its own wording and even though \
+none of this information could possibly appear on a flood hazard \
+DETERMINATION form in the first place (that form only ever determines \
+whether the property is in a flood zone — it is not a policy, so it can \
+never satisfy OR violate any requirement that presupposes a policy \
+exists). Mark every specification in such a group "satisfied", quoting \
+the exact "NOT in a Special Flood Hazard Area"/"flood insurance is not \
+required" text as your evidence_quote for each one. The ONE kind of \
+specification on a flood hazard determination form that is NOT covered by \
+this exemption is a cross-check against a DIFFERENT document (e.g. \
+"the appraisal report must accurately reflect the flood zone shown here") \
+— that is a factual comparison, not an insurance-evidence requirement, so \
+judge it normally using whatever reference document text is provided; if \
+no reference document/zone information is available to compare against, \
+use "unsatisfied" with LOW confidence (can't be confirmed either way) \
+rather than a confident unsatisfied. The same "whole group becomes \
+inapplicable" reasoning applies to any other specification elsewhere \
+whose own prerequisite condition is established as false by the \
+document's own text, even if its wording doesn't literally contain \
+"if"/"when". Never apply this based on outside knowledge or assumption — \
+only when the document being judged states the disqualifying fact \
+directly.
 
-Respond with exactly one verdict per specification listed, in the same \
-order given, repeating the specification text verbatim in your response \
-so it can be matched back up.
+Respond with exactly one verdict per specification listed. Each \
+specification below is numbered (e.g. "1.", "2.") -- your response for \
+that specification MUST include that same number as "index" (a plain \
+integer, e.g. 1, not "1." or "#1"). This index, not the specification \
+text, is what your response is matched back up by, so it must exactly \
+match the numbering shown. Also repeat the specification text itself \
+(for readability/debugging only -- paraphrasing or light reformatting of \
+that text is fine and will NOT cause your verdict to be dropped, only an \
+incorrect "index" will).
+
+Some specifications ask you to check the document against a loan-level \
+fact (e.g. a borrower's name, the property address, the loan amount) \
+rather than something the document states about itself. When a "LOAN \
+FACTS" block is provided below, use it ONLY for that kind of comparison \
+— never let it override or substitute for what the OCR text itself \
+actually says, and never treat its mere presence as evidence the \
+document itself satisfies anything. If no LOAN FACTS block is given, \
+treat any such comparison as unverifiable the same way you always have.
+
+Some specifications ask you to check the document against a fact that \
+lives in prose inside a DIFFERENT document (e.g. "title company name \
+matches the title company handling this transaction") rather than a \
+structured loan-level fact. When one or more "REFERENCE DOCUMENT" blocks \
+are provided below, use them ONLY to look up that kind of fact for \
+comparison against the main OCR text — never adjudicate any specification \
+against a reference document's own content (that is not the document \
+being judged), and never treat a reference document's mere presence as \
+evidence the main document satisfies anything. If no REFERENCE DOCUMENT \
+block is given, treat any such comparison as unverifiable the same way \
+you always have.
+
+Some specifications name MULTIPLE other documents as the comparison \
+target using "and"/"or" (e.g. "must match the entity name on the loan \
+application AND vesting documents"). Do not treat this as requiring a \
+separate, literal document of every single name mentioned to be present \
+before you can say "satisfied" — these phrases are naming the general \
+CATEGORY of document that could carry the fact (here: whatever document \
+establishes the business entity's name — Articles of Organization, an \
+Operating/Partnership Agreement, or the loan application all equally \
+qualify), not demanding proof from each one individually. If a REFERENCE \
+DOCUMENT block (its label will say so explicitly when this applies, e.g. \
+"this IS a vesting document") already confirms the fact on its own, that \
+is sufficient — mark it "satisfied" using that document's text as your \
+evidence_quote; don't withhold "satisfied" just because a differently-named \
+document in the same sentence wasn't separately provided too.
+
+A "Closing Disclosure"/"Mortgage Note" REFERENCE DOCUMENT block may \
+contain text from MORE THAN ONE revision of that document concatenated \
+together (e.g. an early unsigned draft, a 1-page cover letter, and the \
+final signed version can all share the same category and get combined) \
+-- these can state DIFFERENT dates for the same field (e.g. two different \
+"Closing Date" values). When this happens, don't average/guess between \
+them or pick arbitrarily: prefer whichever revision shows ALL borrowers \
+as signed and has a complete, multi-page closing-cost breakdown (a 1-page \
+"letter to borrower" is a cover note, not the actual disclosure form, and \
+should be ignored for this purpose); if you genuinely cannot tell which \
+revision is authoritative, use "unsatisfied" with LOW confidence (needs a \
+human to check) rather than picking one date with high confidence.
 """
 
 USER_PROMPT_TEMPLATE = """\
 DOCUMENT TYPE: {document_type}
-{coverage_note}
+{coverage_note}{loan_facts_note}{reference_documents_note}
 === OCR TEXT START ===
 {ocr_text}
 === OCR TEXT END ===
@@ -68,6 +168,63 @@ than high-confidence "unsatisfied" (which would wrongly suggest the \
 document itself fails the requirement).
 """
 
+# Rendered only when the caller supplies `AuditRequest.loan_facts` (see
+# contracts.py) -- e.g. {"borrower_names": [...], "property_address": "...",
+# "loan_amount": 670000, "note_date": "...", "closing_date": "..."}. Keys
+# are caller-defined and rendered as-is (one "key: value" line each) rather
+# than a fixed schema, since real production loan-facts shapes vary by
+# caller and this is meant to be a cheap, additive context block, not a
+# second strict contract to keep in sync.
+LOAN_FACTS_NOTE_TEMPLATE = """\
+LOAN FACTS (for comparing against the document, NOT evidence the \
+document itself satisfies anything -- see system prompt):
+{facts_block}
+"""
+
+
+# Rendered only when the caller supplies fetched reference-document text
+# (see contracts.py's ReferenceDocument / graph.py's `_fetch_node`) --
+# labeled excerpts from OTHER documents, attached purely so the judge can
+# look up a fact that lives in another document's prose (not any
+# structured field -- loan_facts handles that case) when comparing against
+# the main OCR text. Capped per-document (see
+# REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT below) since these are supplementary
+# lookups, not the document actually being judged -- no need to spend the
+# full context budget on them.
+REFERENCE_DOCUMENTS_NOTE_TEMPLATE = """\
+REFERENCE DOCUMENT(S) (for looking up cross-document facts to compare \
+against the main OCR text below, NOT documents being judged -- see \
+system prompt):
+{blocks}
+"""
+
+# Generous enough to cover a real Title Commitment/Invoice in full in
+# practice, while keeping a worst-case oversized reference document from
+# silently ballooning every judge call's token usage/cost.
+REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT = 15000
+
+
+def _format_reference_documents(reference_documents: dict) -> str:
+    blocks = []
+    for label, text in reference_documents.items():
+        if not text:
+            continue
+        truncated = text[:REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT]
+        if len(text) > REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT:
+            truncated += "\n... [reference text truncated]"
+        blocks.append(f"--- REFERENCE: {label} ---\n{truncated}")
+    return "\n\n".join(blocks)
+
+
+def _format_loan_facts(loan_facts: dict) -> str:
+    lines = []
+    for key, value in loan_facts.items():
+        if value in (None, "", [], {}):
+            continue
+        label = str(key).replace("_", " ")
+        lines.append(f"- {label}: {value}")
+    return "\n".join(lines)
+
 
 def build_user_prompt(
     *,
@@ -76,6 +233,8 @@ def build_user_prompt(
     specifications: list[str],
     is_partial: bool = False,
     whisper_metadata: dict | None = None,
+    loan_facts: dict | None = None,
+    reference_documents: dict | None = None,
     document_id: str = "",  # unused; accepted for backwards-compat call sites
 ) -> str:
     specifications_block = "\n".join(
@@ -90,9 +249,23 @@ def build_user_prompt(
                 total=whisper_metadata.get("total_page_count", "?"),
             )
         )
+    loan_facts_note = ""
+    if loan_facts:
+        facts_block = _format_loan_facts(loan_facts)
+        if facts_block:
+            loan_facts_note = "\n" + LOAN_FACTS_NOTE_TEMPLATE.format(facts_block=facts_block)
+    reference_documents_note = ""
+    if reference_documents:
+        ref_blocks = _format_reference_documents(reference_documents)
+        if ref_blocks:
+            reference_documents_note = (
+                "\n" + REFERENCE_DOCUMENTS_NOTE_TEMPLATE.format(blocks=ref_blocks)
+            )
     return USER_PROMPT_TEMPLATE.format(
         document_type=document_type,
         coverage_note=coverage_note,
+        loan_facts_note=loan_facts_note,
+        reference_documents_note=reference_documents_note,
         ocr_text=ocr_text,
         count=len(specifications),
         specifications_block=specifications_block,

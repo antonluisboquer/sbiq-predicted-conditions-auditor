@@ -23,7 +23,11 @@ unsatisfied specs directly against it.
 Validated end-to-end against real data (Sahay Vibhor Binayprasad's
 Appraisal Report, the exact case that originally motivated this project):
 real S3 fetch from `tasktile-staging`, real Sonnet judge call, 22 real
-unsatisfied specs re-adjudicated. Of spec open questions #1/#2/#5:
+unsatisfied specs re-adjudicated (note: the default judge model has since
+changed to `gpt-5.6-luna` via OpenRouter — see "Model / cross-provider
+fallback" below; this historical validation run predates that switch and
+has not yet been re-run against the new default). Of spec open questions
+#1/#2/#5:
 
 1. AWS access to `tasktile-staging` **is confirmed working** (scoped
    credentials; a separate bucket, `tasktile-dev`, is not yet covered).
@@ -58,6 +62,33 @@ knows where each document's OCR text lives.
   ]
 }
 ```
+
+`key` can also be a **list** of keys when the same `document_type` was OCR'd
+into multiple separate artifacts (e.g. a multi-file Bank Statement) that
+should be checked together as one logical document:
+
+```json
+{
+  "bucket": "tasktile-staging",
+  "key": [
+    "clients/<client>/jobs/<job>/blobs/<blob-1>/ocr/<document_id-1>.txt",
+    "clients/<client>/jobs/<job>/blobs/<blob-2>/ocr/<document_id-2>.txt"
+  ],
+  "document_type": "Bank Statement",
+  "specifications_unsatisfied": ["spec 1", "spec 2"]
+}
+```
+
+All listed keys share the single `bucket` on the request, are fetched and
+concatenated (each wrapped with a `=== DOCUMENT i/N (key: ...) ===` header
+so the judge can still tell which artifact a piece of evidence came from),
+and judged as one document — still exactly one `DocumentAuditResult` with
+one verdict row per specification, same shape as the single-key case. If
+*any* of the listed keys fails to fetch, the whole document fails safe
+(same all-or-nothing behavior as a single-key fetch failure) rather than
+judging against a silently incomplete combined text. The output
+`DocumentAuditResult.key` echoes back whatever shape (string or list) was
+sent in the request. See `ocr_auditor/contracts.py`'s `AuditKey` docstring.
 
 `borrower` (optional: `"primary"` | `"coborrower"`, omit if not applicable)
 is a **pure pass-through** — the auditor never reads or branches on it, it's
@@ -194,11 +225,11 @@ from the one this Lambda runs in) uses dedicated static credentials
 (`TASK_TILE_S3_ACCESS_KEY`/`TASK_TILE_S3_SECRET_KEY`), not an IAM role on
 this stack's own Lambda — see `ocr_auditor/ocr_fetcher.py`.
 
-All four secrets (`ANTHROPIC_API_KEY`, `TASK_TILE_S3_ACCESS_KEY`,
-`TASK_TILE_S3_SECRET_KEY`, `API_KEY`) live in Secrets Manager, hydrated into
-`os.environ` at Lambda cold start by `ocr_auditor/secrets.py`. They are
-**never** passed as CloudFormation properties — push/update them out-of-band
-after any deploy:
+All five secrets (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`TASK_TILE_S3_ACCESS_KEY`, `TASK_TILE_S3_SECRET_KEY`, `API_KEY`) live in
+Secrets Manager, hydrated into `os.environ` at Lambda cold start by
+`ocr_auditor/secrets.py`. They are **never** passed as CloudFormation
+properties — push/update them out-of-band after any deploy:
 
 ```bash
 cd infra
@@ -210,8 +241,127 @@ cdk deploy
 
 # then push real secret values (see AuditorSecretsArn in the deploy output)
 aws secretsmanager put-secret-value --secret-id <AuditorSecretsArn> \
-  --secret-string '{"ANTHROPIC_API_KEY":"...","TASK_TILE_S3_ACCESS_KEY":"...","TASK_TILE_S3_SECRET_KEY":"...","API_KEY":"..."}'
+  --secret-string '{"ANTHROPIC_API_KEY":"...","OPENAI_API_KEY":"...","OPENROUTER_API_KEY":"...","TASK_TILE_S3_ACCESS_KEY":"...","TASK_TILE_S3_SECRET_KEY":"...","API_KEY":"..."}'
 ```
+
+**Model / cross-provider fallback**: the judge step (`ocr_auditor/judge.py`)
+now calls `openai/gpt-5.6-luna` **via OpenRouter** (`OPENROUTER_MODEL`) by
+default — this is the DEFAULT PRIMARY, not just an escape hatch.
+`claude-sonnet-4-5-20250929` (`AUDITOR_MODEL`, direct Anthropic) is kept
+only as the safety-net model used if OpenRouter can't be reached
+(`OPENROUTER_API_KEY` missing/unusable) or if `PRIMARY_PROVIDER=anthropic`
+is pinned explicitly — see "Emergency primary-provider override" below.
+
+⚠️ **This switch is UNVERIFIED end-to-end.** Unlike the previous default
+(`anthropic/claude-sonnet-5.5` via OpenRouter, confirmed live 2026-11-19 —
+see the note further down), nobody has yet confirmed that this OpenRouter
+workspace's guardrail allowlists `openai/gpt-5.6-luna`. Check
+`https://openrouter.ai/workspaces/predicted-conditions/guardrails` and/or
+run one real end-to-end call before relying on this in production.
+
+⚠️ **There is deliberately no Tier-2 fallback for this default primary.**
+The old Tier-2 cross-provider fallback (automatically retrying against
+OpenAI's `gpt-5.1`, via `OPENAI_FALLBACK_MODEL`, on a retryable/overload-shaped
+error — HTTP 429/500/502/503/529, or a timeout/connection/overload-looking
+exception, see `_is_retryable_error()`) only fires when the primary is
+Anthropic. Since OpenRouter is the default primary now, a retryable
+`gpt-5.6-luna` failure (or a guardrail-rejection 404, per the point above)
+just fails the document outright — there's no automatic retry onto another
+provider. That Tier-2 path still exists and still works exactly as before,
+but only if you explicitly pin `PRIMARY_PROVIDER=anthropic`. Worth
+revisiting (e.g. by re-adding an OpenRouter→Anthropic or OpenRouter→OpenAI
+fallback) if `gpt-5.6-luna`'s reliability in production doesn't hold up.
+
+⚠️ **Gotcha #2 — matching is by index, not specification text.**
+`RawVerdict` used to rely on the model echoing the specification text back
+100% verbatim to match it to `specifications[i]`. That's fragile across
+providers in practice: Claude mostly complies, but GPT-5/5.1 sometimes echo
+the prompt's own `"1. "`-style numbering prefix back along with it,
+silently breaking an exact-string match and turning every real verdict
+into a false "model dropped this spec" fail-safe result (`unsatisfied`,
+confidence `0.0`) — indistinguishable from a real finding unless you check
+the logs. Fixed by having the model return a 1-based `index` instead
+(matched against the prompt's own numbered list), with the specification
+text kept only for readability/debugging, never for matching. See
+`RawVerdict.index`'s docstring in `ocr_auditor/judge.py`.
+
+Also worth knowing: plain `gpt-5`'s `.with_structured_output()` was observed
+to be flakier than `gpt-5.1` at real document scale (~144K char OCR text, 22
+specs) — same prompt, byte-for-byte, roughly 1-in-3 runs silently returned
+zero verdicts (no exception). `gpt-5.1` ran reliably (3/3 in testing) at the
+same price ($1.25/1M input, $10/1M output — not a price jump from `gpt-5`).
+
+**Emergency primary-provider override**: as of the `gpt-5.6-luna` switch
+above, `PRIMARY_PROVIDER` left unset (`""`) now means **run on OpenRouter**
+by default, not Anthropic. So the override scenarios are now the reverse
+of how this section originally read (kept below for history): if
+`OPENROUTER_API_KEY` goes stale, or the OpenRouter workspace's guardrail
+rejects `openai/gpt-5.6-luna` (see the ⚠️ notes above — this is genuinely
+possible and unverified), set `PRIMARY_PROVIDER=anthropic` **or**
+`PRIMARY_PROVIDER=openai` (a plain Lambda env var —
+`aws lambda update-function-configuration`, no redeploy needed) to run
+entirely on that provider instead, bypassing OpenRouter construction
+altogether:
+
+```bash
+aws lambda update-function-configuration --function-name ocr-auditor-agent-dev \
+  --region us-east-2 \
+  --environment "Variables={...<all existing vars>...,PRIMARY_PROVIDER=anthropic}"
+# or PRIMARY_PROVIDER=openai
+```
+
+Flip it back to `""` once `OPENROUTER_API_KEY`/the guardrail issue is
+fixed. The original scenario this override was built for — a
+dead/revoked `ANTHROPIC_API_KEY` failing every request with a
+`401 authentication_error` (deliberately *not* retryable, see above, so
+it wouldn't even reach the old Tier-2 fallback either) — is still handled
+the same way, just by pinning `PRIMARY_PROVIDER=openai` or
+`PRIMARY_PROVIDER=openrouter` instead, since Anthropic is no longer the
+thing you'd be routing *away from* by default. Mirrors predicted-conditions'
+own identical `PRIMARY_PROVIDER` override mechanism either way.
+
+⚠️ **Gotcha #3 — don't let the escape hatch become a second single point
+of failure.** On 2026-11-19, `PRIMARY_PROVIDER=openai` was left active from
+an earlier Anthropic outage. In the meantime `ANTHROPIC_API_KEY` came back
+healthy, but `OPENAI_API_KEY` had separately gone stale — so the service
+was fully down (`500`s on every request) even though a perfectly good
+Anthropic key was sitting right there unused, just because the override
+flag was still pointed at the now-broken provider. Two takeaways:
+
+1. **Flip `PRIMARY_PROVIDER` back to `""` as soon as the original problem is
+   fixed** — don't leave an override active "just in case," since it can
+   itself become the outage later.
+2. **`PRIMARY_PROVIDER=openrouter` exists as a *second*, independent
+   escape hatch** (ported from predicted-conditions, see that repo's
+   `docs/openrouter-integration.md`) — OpenRouter proxies to Claude via its
+   own `OPENROUTER_API_KEY`, unrelated to either direct provider key. If
+   one override's key is also dead, there's now another one to try instead
+   of being fully down. See `ocr_auditor/judge.py`'s `_get_openrouter_llm()`
+   for the exact construction and known model-specific quirks (mandatory
+   high reasoning effort on Claude unless `OPENROUTER_REASONING_EFFORT` is
+   set explicitly; ambiguous `402` errors that can mean either a per-key
+   weekly cap or an exhausted org credit balance).
+
+This OpenRouter path was confirmed live end-to-end on 2026-11-19 (real
+Sahay Appraisal Report call through `PRIMARY_PROVIDER=openrouter`) — but
+**at that time the OpenRouter workspace's guardrail only allowlisted
+`anthropic/claude-sonnet-5.5`**; a first attempt with
+`anthropic/claude-sonnet-4.5` (this repo's own `AUDITOR_MODEL` generation,
+tried as a closer match) came back as a `404`
+("0 endpoints... matching your guardrail restrictions"). `OPENROUTER_MODEL`
+defaulted to `anthropic/claude-sonnet-5.5` for that reason.
+
+⚠️ **`OPENROUTER_MODEL` has since been changed to default to
+`openai/gpt-5.6-luna`** (see "Model / cross-provider fallback" above), and
+that specific guardrail-allowlist check has **not** been re-run against
+this new model/value — check
+`https://openrouter.ai/workspaces/predicted-conditions/guardrails` and/or
+make one real end-to-end call before trusting this in production. If the
+guardrail still only allowlists Claude models, every judge call will get
+the same `404` described above, and — unlike the Anthropic-primary
+configuration this repo used to ship with — there is no automatic Tier-2
+fallback to catch that, so the whole service would go down until
+`PRIMARY_PROVIDER` is pinned to `"anthropic"` or `"openai"`.
 
 ⚠️ **Gotcha** (see the comment above `agent_secrets` in
 `infra/stacks/ocr_auditor_stack.py`): never derive

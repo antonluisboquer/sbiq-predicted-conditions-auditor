@@ -26,6 +26,21 @@ _loaded = False
 # Lambda. Keep in sync with infra/stacks/ocr_auditor_stack.py:SECRET_KEYS.
 SECRET_KEYS = (
     "ANTHROPIC_API_KEY",
+    # Cross-provider fallback (ocr_auditor/judge.py's Tier 2) -- only used
+    # when the primary Anthropic call fails with a retryable/overload-shaped
+    # error. Optional: leaving this empty just disables the fallback, same
+    # as not setting it at all.
+    "OPENAI_API_KEY",
+    # Third primary-provider escape hatch (ocr_auditor/judge.py's
+    # PRIMARY_PROVIDER=openrouter) -- a single proxy key that reaches
+    # Claude without depending on either ANTHROPIC_API_KEY or
+    # OPENAI_API_KEY directly, so one of those two going stale can't also
+    # take out the other's escape hatch (see judge.py module docstring
+    # around OPENROUTER_MODEL for the incident this was added after).
+    # Optional: leaving this empty just means PRIMARY_PROVIDER=openrouter
+    # falls through to Anthropic construction instead, same pattern as the
+    # OpenAI override above.
+    "OPENROUTER_API_KEY",
     # Dedicated Tasktile-OCR-scoped S3 credentials (deliberately separate
     # from predicted-conditions' own general AWS creds) -- see
     # ocr_auditor/ocr_fetcher.py's module docstring. Only needed when the

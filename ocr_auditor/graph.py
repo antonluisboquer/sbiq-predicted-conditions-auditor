@@ -22,15 +22,25 @@ pair when you don't already have them handy.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from .contracts import AuditReport, AuditRequest, DocumentAuditResult, SpecVerdict
+from .contracts import (
+    AuditKey,
+    AuditReport,
+    AuditRequest,
+    DocumentAuditResult,
+    ReferenceDocument,
+    SpecVerdict,
+)
 from .judge import DEFAULT_MODEL, judge_document
-from .ocr_fetcher import OCRTextFetchError, OCRTextFetcher
+from .ocr_fetcher import OCRTextFetchError, OCRTextFetcher, OCRTextResult
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -43,13 +53,16 @@ class PendingAudit:
     """
 
     bucket: str
-    key: str
+    key: AuditKey  # original shape (str or list[str]) -- echoed back as-is
     document_type: str
     specifications: list[str]
     borrower: Optional[str] = None
+    loan_facts: Optional[dict] = None
+    reference_documents: Optional[list[ReferenceDocument]] = None
     ocr_text: Optional[str] = None
     ocr_is_partial: bool = False
     ocr_whisper_metadata: dict = field(default_factory=dict)
+    reference_texts: dict = field(default_factory=dict)
     fetch_error: Optional[str] = None
     verdicts: list[SpecVerdict] = field(default_factory=list)
 
@@ -97,22 +110,100 @@ def _prepare_node(state: AuditorState) -> AuditorState:
             document_type=req.document_type,
             specifications=list(req.specifications_unsatisfied),
             borrower=req.borrower,
+            loan_facts=req.loan_facts,
+            reference_documents=req.reference_documents,
         )
         for req in state["audit_requests"]
     ]
     return {**state, "pending": pending}
 
 
+def _combine_ocr_results(
+    keys: list[str], results: list[OCRTextResult]
+) -> tuple[str, bool, dict]:
+    """Merge one or more fetched OCR artifacts into the single text blob
+    `judge_document()` expects.
+
+    Single-key documents (the overwhelmingly common case) are passed
+    through completely unchanged -- no wrapper, identical behavior/prompt
+    to before this multi-key support existed. Multi-key documents (e.g. a
+    Bank Statement OCR'd into several separate files) get a clear
+    `=== DOCUMENT i/N (key: ...) ===` header per artifact, so the judge
+    model can still ground evidence quotes/reasoning in *which* underlying
+    file they came from when that matters.
+
+    `is_partial` is True if ANY of the combined artifacts is partial (the
+    combined document can only be as complete as its least-complete part);
+    `whisper_metadata` is the first partial one's metadata, kept only as a
+    representative signal -- see `PARTIAL_COVERAGE_NOTE_TEMPLATE`, which
+    doesn't need per-key precision, just a heads-up that something might be
+    missing.
+    """
+    if len(results) == 1:
+        result = results[0]
+        return result.text, result.is_partial, result.whisper_metadata
+
+    parts = [
+        f"=== DOCUMENT {i + 1}/{len(results)} (key: {key}) ===\n{result.text}"
+        for i, (key, result) in enumerate(zip(keys, results))
+    ]
+    combined_text = "\n\n".join(parts)
+    is_partial = any(r.is_partial for r in results)
+    whisper_metadata = next((r.whisper_metadata for r in results if r.is_partial), {})
+    return combined_text, is_partial, whisper_metadata
+
+
+def _fetch_reference_documents(
+    fetcher: OCRTextFetcher, reference_documents: list[ReferenceDocument]
+) -> dict[str, str]:
+    """Best-effort fetch of each reference document's OCR text, keyed by
+    its `label`. Unlike the main document fetch, a single reference
+    document failing to fetch does NOT fail the whole `AuditRequest` --
+    it's supplementary cross-reference context, not the subject being
+    judged (see `ReferenceDocument`'s docstring in contracts.py); it's
+    simply omitted from the prompt and logged, exactly as if the caller
+    had never attached it."""
+    texts: dict[str, str] = {}
+    for ref in reference_documents:
+        keys = ref.key if isinstance(ref.key, list) else [ref.key]
+        try:
+            results = [fetcher.fetch(ref.bucket, key) for key in keys]
+        except OCRTextFetchError as exc:
+            logger.warning(
+                "failed to fetch reference document label=%r bucket=%r key=%r: %s",
+                ref.label,
+                ref.bucket,
+                ref.key,
+                exc,
+            )
+            continue
+        text, _is_partial, _whisper_metadata = _combine_ocr_results(keys, results)
+        texts[ref.label] = text
+    return texts
+
+
 def _make_fetch_node(fetcher: OCRTextFetcher):
     def _fetch_node(state: AuditorState) -> AuditorState:
         for item in state["pending"]:
+            keys = item.key if isinstance(item.key, list) else [item.key]
+            results: list[OCRTextResult] = []
             try:
-                result = fetcher.fetch(item.bucket, item.key)
-                item.ocr_text = result.text
-                item.ocr_is_partial = result.is_partial
-                item.ocr_whisper_metadata = result.whisper_metadata
+                for key in keys:
+                    results.append(fetcher.fetch(item.bucket, key))
             except OCRTextFetchError as exc:
+                # All-or-nothing: if any one of this document's artifacts
+                # fails to fetch, the whole document fails safe rather than
+                # judging against a silently incomplete combined text.
                 item.fetch_error = str(exc)
+                continue
+            text, is_partial, whisper_metadata = _combine_ocr_results(keys, results)
+            item.ocr_text = text
+            item.ocr_is_partial = is_partial
+            item.ocr_whisper_metadata = whisper_metadata
+            if item.reference_documents:
+                item.reference_texts = _fetch_reference_documents(
+                    fetcher, item.reference_documents
+                )
         return state
 
     return _fetch_node
@@ -138,6 +229,8 @@ def _make_judge_node(model: str, llm, dry_run: bool):
                 llm=llm,
                 is_partial=item.ocr_is_partial,
                 whisper_metadata=item.ocr_whisper_metadata,
+                loan_facts=item.loan_facts,
+                reference_documents=item.reference_texts or None,
             )
         return state
 
@@ -145,7 +238,7 @@ def _make_judge_node(model: str, llm, dry_run: bool):
 
 
 def _summarize(pending: list[PendingAudit]) -> dict:
-    counts = {"satisfied": 0, "unsatisfied": 0}
+    counts = {"satisfied": 0, "unsatisfied": 0, "needs_review": 0}
     for item in pending:
         for v in item.verdicts:
             counts[v.verdict] = counts.get(v.verdict, 0) + 1
