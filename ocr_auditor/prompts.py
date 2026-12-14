@@ -86,6 +86,31 @@ document's own text, even if its wording doesn't literally contain \
 only when the document being judged states the disqualifying fact \
 directly.
 
+Hazard/homeowners insurance declarations pages frequently do NOT use the \
+literal words "standard" or "union" when stating their mortgagee clause \
+-- those are just older historical names for one specific, well-defined \
+legal protection (the mortgagee's interest survives acts/omissions by the \
+borrower that would otherwise void their own coverage), not a separate, \
+stricter requirement that needs its own distinct confirmation. A section \
+titled "Mortgagee Clause" (including when combined into one section as \
+"Mortgagee/Loss Payee(s)") that names the lender -- optionally followed by \
+"ISAOA"/"ATIMA" ("Its Successors and/or Assigns as Their Interest May \
+Appear") -- satisfies a specification asking for a "standard" or "union" \
+mortgagee clause; do not withhold "satisfied" just because those exact \
+words are absent. Do NOT apply this same reasoning to a DIFFERENT, \
+narrower specification stating that "a loss payable clause IN LIEU OF a \
+mortgagee clause is not acceptable" -- that one is checking for a real, \
+substantively different problem (a bare loss-payee designation, unlike a \
+mortgagee clause, can be voided by the same acts/omissions that void the \
+named insured's own coverage), and telling the two apart requires reading \
+what the clause's own governing language actually says about whose acts \
+can void it, not just whether the word "mortgagee" appears in a section \
+title. Keep judging that specification exactly as you otherwise would \
+(ambiguous wording still means LOW-confidence "unsatisfied", not a guess \
+either way) -- this paragraph only removes "standard"/"union" wording \
+itself as a reason to call the OTHER, "must include a mortgagee clause" \
+specification unsatisfied.
+
 Respond with exactly one verdict per specification listed. Each \
 specification below is numbered (e.g. "1.", "2.") -- your response for \
 that specification MUST include that same number as "index" (a plain \
