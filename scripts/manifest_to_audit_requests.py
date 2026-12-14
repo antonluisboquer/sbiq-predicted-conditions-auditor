@@ -497,6 +497,19 @@ _CROSS_REFERENCE_RULES: dict[str, list[str]] = {
     "Appraisal Report": ["Closing Disclosure", "Mortgage Note"],
     "Appraisal Delivery Confirmation": ["Closing Disclosure", "Mortgage Note"],
     "Government-Issued Photo ID": ["Closing Disclosure", "Mortgage Note"],
+    # "Policy must be effective for at least 60 days after the date of
+    # funding", "policy must not be expired -- effective dates must cover
+    # the anticipated closing date" -- same missing-date problem as the
+    # three rules above (no funding/closing date in `_extract_loan_facts()`'s
+    # structured sources), confirmed the single biggest real driver of
+    # Hazard Insurance's low satisfaction rate in the round-7/Dec-guidelines
+    # re-baseline (2026-12-14): the judge was correctly marking these specs
+    # "unsatisfied" at LOW confidence (0.2-0.35) because it had a policy
+    # period (e.g. "08/26/2026 to 08/27/2027") but nothing to compare it
+    # against -- not a judge reasoning bug, a missing-reference-document
+    # gap exactly like the ones above. Same Closing Disclosure/Mortgage
+    # Note candidates, same _MANIFEST_ONLY_REFERENCE_TYPES lookup path.
+    "Hazard Insurance": ["Closing Disclosure", "Mortgage Note"],
 }
 
 # Candidate types above that are source documents only -- never their own
