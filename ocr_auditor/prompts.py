@@ -111,6 +111,30 @@ either way) -- this paragraph only removes "standard"/"union" wording \
 itself as a reason to call the OTHER, "must include a mortgagee clause" \
 specification unsatisfied.
 
+Bank/asset statement analysis documents are different from most other \
+document types in one specific way: they show EVERY deposit and \
+transaction line-by-line, not a sparse summary -- so when a specification \
+only applies IF a particular sourcing method or deposit pattern shows up \
+in the statements (e.g. "if provided through a Fintech company...", "if \
+received via a third-party asset verification vendor...", "deposits \
+received directly from family members...", "ATM deposits may be included \
+if..."), and the full statement text shows normal, directly-sourced \
+deposits with no indication of that Fintech/third-party-vendor sourcing, \
+no family-member transfers, and no flagged ATM-deposit pattern anywhere \
+in the complete transaction history, that absence is itself real evidence \
+the condition the specification is guarding against isn't present -- mark \
+it "satisfied" (quoting a representative deposit/transaction line as \
+evidence_quote) rather than a low-confidence "unsatisfied". This is NOT \
+the same situation as a signature line or color photograph, where OCR \
+text genuinely cannot show something that was never transcribed in the \
+first place -- here the statement's own text IS the complete record being \
+asked about, so an unflagged absence across it is meaningful, not a blind \
+spot. Keep using low-confidence "unsatisfied" as before for anything that \
+isn't this specific "conditional-on-a-sourcing-pattern-the-full-ledger-\
+would-show" shape -- e.g. an affirmative requirement like "verify the \
+business is active within 30 days of closing" still needs real supporting \
+evidence, not just an absence of contradicting evidence.
+
 Respond with exactly one verdict per specification listed. Each \
 specification below is numbered (e.g. "1.", "2.") -- your response for \
 that specification MUST include that same number as "index" (a plain \
@@ -169,11 +193,42 @@ as signed and has a complete, multi-page closing-cost breakdown (a 1-page \
 should be ignored for this purpose); if you genuinely cannot tell which \
 revision is authoritative, use "unsatisfied" with LOW confidence (needs a \
 human to check) rather than picking one date with high confidence.
+
+After producing all verdicts above, also set "reasoning": a \
+short, document-level paragraph giving the overall picture for this \
+document, in the same style/structure as a human reviewer's note (see \
+docs/ocr-auditor-document-reasoning-spec.md "Wording rules" for the full \
+rationale) --
+
+- 2 sentences is the target; 3 is an absolute ceiling.
+- Open with a brief phrase on why the document is required, ONLY if a \
+"WHY THIS DOCUMENT IS REQUIRED" block is given below -- omit this opening \
+entirely if that block isn't provided.
+- Briefly note what's already confirmed, if anything -- drawing on BOTH \
+any "ALREADY CONFIRMED BY AN EARLIER PASS" block given below (phrase \
+these as already confirmed by that earlier pass -- you have not \
+independently re-verified them yourself) AND any specification above \
+that YOUR OWN verdict calls "satisfied" -- then name ONLY the single \
+most important concrete gap among the specifications YOUR OWN verdicts \
+above call "unsatisfied" or "needs_review". Never a field-by-field \
+checklist, never every gap listed out, never a document-by-document \
+description even if this document's OCR text came from several combined \
+artifacts -- treat it as one document throughout.
+- Ground the named gap in a real quote or fact from the OCR text \
+wherever possible -- never invent a detail, date, or quote not actually \
+present in the text.
+- If every specification above is "satisfied" by your own verdicts, or \
+there is no OCR text to read at all, set "reasoning" to null \
+instead of writing anything -- there is nothing left to explain.
+- No filler ("In conclusion", "It is important to note").
+- Never say "OCR" or "the OCR text" in this paragraph -- refer to it as \
+"the engine" instead (e.g. "the engine does not establish..." not \
+"the OCR does not establish...").
 """
 
 USER_PROMPT_TEMPLATE = """\
 DOCUMENT TYPE: {document_type}
-{coverage_note}{loan_facts_note}{reference_documents_note}
+{coverage_note}{loan_facts_note}{reference_documents_note}{reasons_needed_note}{specifications_satisfied_note}
 === OCR TEXT START ===
 {ocr_text}
 === OCR TEXT END ===
@@ -228,6 +283,25 @@ system prompt):
 # silently ballooning every judge call's token usage/cost.
 REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT = 15000
 
+# Rendered only when the caller supplies `AuditRequest.reasons_needed` /
+# `specifications_satisfied` (see contracts.py and
+# docs/ocr-auditor-document-reasoning-spec.md). Both are context for the
+# "reasoning" paragraph ONLY -- never evidence that any
+# specification below is satisfied, and `specifications_satisfied` in
+# particular is NOT re-verified by this auditor, just carried over from
+# predicted-conditions' own earlier (sparse-metadata) pass.
+REASONS_NEEDED_NOTE_TEMPLATE = """\
+WHY THIS DOCUMENT IS REQUIRED (context for "reasoning" only -- \
+see system prompt):
+{reasons_block}
+"""
+
+SPECIFICATIONS_SATISFIED_NOTE_TEMPLATE = """\
+ALREADY CONFIRMED BY AN EARLIER PASS (context for "reasoning" \
+only -- NOT re-verified by you, see system prompt):
+{satisfied_block}
+"""
+
 
 def _format_reference_documents(reference_documents: dict) -> str:
     blocks = []
@@ -260,6 +334,8 @@ def build_user_prompt(
     whisper_metadata: dict | None = None,
     loan_facts: dict | None = None,
     reference_documents: dict | None = None,
+    reasons_needed: list[str] | None = None,
+    specifications_satisfied: list[str] | None = None,
     document_id: str = "",  # unused; accepted for backwards-compat call sites
 ) -> str:
     specifications_block = "\n".join(
@@ -286,11 +362,30 @@ def build_user_prompt(
             reference_documents_note = (
                 "\n" + REFERENCE_DOCUMENTS_NOTE_TEMPLATE.format(blocks=ref_blocks)
             )
+    reasons_needed_note = ""
+    if reasons_needed:
+        reasons_block = "\n".join(f"- {r}" for r in reasons_needed if r)
+        if reasons_block:
+            reasons_needed_note = (
+                "\n" + REASONS_NEEDED_NOTE_TEMPLATE.format(reasons_block=reasons_block)
+            )
+    specifications_satisfied_note = ""
+    if specifications_satisfied:
+        satisfied_block = "\n".join(f"- {s}" for s in specifications_satisfied if s)
+        if satisfied_block:
+            specifications_satisfied_note = (
+                "\n"
+                + SPECIFICATIONS_SATISFIED_NOTE_TEMPLATE.format(
+                    satisfied_block=satisfied_block
+                )
+            )
     return USER_PROMPT_TEMPLATE.format(
         document_type=document_type,
         coverage_note=coverage_note,
         loan_facts_note=loan_facts_note,
         reference_documents_note=reference_documents_note,
+        reasons_needed_note=reasons_needed_note,
+        specifications_satisfied_note=specifications_satisfied_note,
         ocr_text=ocr_text,
         count=len(specifications),
         specifications_block=specifications_block,

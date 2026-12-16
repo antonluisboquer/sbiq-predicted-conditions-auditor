@@ -510,6 +510,13 @@ _CROSS_REFERENCE_RULES: dict[str, list[str]] = {
     # gap exactly like the ones above. Same Closing Disclosure/Mortgage
     # Note candidates, same _MANIFEST_ONLY_REFERENCE_TYPES lookup path.
     "Hazard Insurance": ["Closing Disclosure", "Mortgage Note"],
+    # "The most recent bank statement used for the Bank Statement Analysis
+    # must be within 90 days of the Note Date" -- same missing-date
+    # problem as Hazard Insurance above (confirmed real loan3 case,
+    # 2026-12-14 Bank Statement Analysis Worksheet follow-up): the judge
+    # had a "Months Reviewed" count but nothing to anchor the 90-day
+    # window against. Same Closing Disclosure/Mortgage Note candidates.
+    "Non QM Bank Statement Analysis Worksheet": ["Closing Disclosure", "Mortgage Note"],
 }
 
 # Candidate types above that are source documents only -- never their own

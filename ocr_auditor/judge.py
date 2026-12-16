@@ -200,6 +200,15 @@ class RawVerdict(BaseModel):
 
 class JudgeResponse(BaseModel):
     verdicts: list[RawVerdict]
+    # Opt-in document-level reasoning paragraph, per
+    # docs/ocr-auditor-document-reasoning-spec.md. Optional so a model that
+    # doesn't comply, or a case where it genuinely isn't applicable (every
+    # spec satisfied, or no "reasoning" generated at all),
+    # degrades to "no reasoning" rather than failing the whole
+    # judge call. `judge_document()` below applies its own gate on top of
+    # whatever the model returns here -- see that function's docstring --
+    # so this field is never trusted blindly even when non-null.
+    reasoning: Optional[str] = None
 
 
 def _get_llm(model: str):
@@ -376,6 +385,21 @@ def _get_openrouter_llm(model: str = OPENROUTER_MODEL):
         return None
 
 
+class JudgeDocumentResult(list):
+    """`list[SpecVerdict]` subclass carrying `reasoning` alongside
+    the per-spec verdicts, per docs/ocr-auditor-document-reasoning-spec.md.
+
+    This is a `list` (not a separate container type) on purpose: every
+    existing call site that treats `judge_document()`'s return value as a
+    plain `list[SpecVerdict]` -- indexing, iterating, `len()`, equality
+    against a plain list -- keeps working completely unchanged.
+    `reasoning` is a new, purely additive attribute riding along
+    on top, not a left-hand-side shape change callers need to migrate for.
+    """
+
+    reasoning: Optional[str] = None
+
+
 def judge_document(
     *,
     document_type: str,
@@ -388,7 +412,9 @@ def judge_document(
     whisper_metadata: Optional[dict] = None,
     loan_facts: Optional[dict] = None,
     reference_documents: Optional[dict] = None,
-) -> list[SpecVerdict]:
+    reasons_needed: Optional[list[str]] = None,
+    specifications_satisfied: Optional[list[str]] = None,
+) -> JudgeDocumentResult:
     """Adjudicate every specification for one document in a single LLM call.
 
     `llm` can be injected (anything with an `.invoke(messages) -> JudgeResponse`-
@@ -422,9 +448,26 @@ def judge_document(
     document's prose rather than any structured loan-level field (the
     case `loan_facts` can't cover). Omitted/None preserves the exact prior
     prompt.
+
+    `reasons_needed`/`specifications_satisfied` (from
+    `AuditRequest.reasons_needed`/`.specifications_satisfied`, see
+    contracts.py) are opt-in context for the returned result's
+    `reasoning` ONLY -- per
+    docs/ocr-auditor-document-reasoning-spec.md, they are never evidence
+    that any specification itself is satisfied. Omitted/None preserves
+    the exact prior prompt.
+
+    Returns a `JudgeDocumentResult` (a `list[SpecVerdict]` subclass --
+    every existing use as a plain list keeps working) whose
+    `.reasoning` is populated ONLY when at least one of THIS
+    call's own post-confidence-gate verdicts is not "satisfied" -- a
+    document this audit itself fully clears has nothing left to explain,
+    regardless of what the pre-audit `specifications` list originally
+    flagged. None whenever every verdict here is "satisfied", the model
+    didn't produce one, or there were no specifications to judge at all.
     """
     if not specifications:
-        return []
+        return JudgeDocumentResult()
 
     user_prompt = build_user_prompt(
         document_type=document_type,
@@ -434,6 +477,8 @@ def judge_document(
         whisper_metadata=whisper_metadata,
         loan_facts=loan_facts,
         reference_documents=reference_documents,
+        reasons_needed=reasons_needed,
+        specifications_satisfied=specifications_satisfied,
     )
 
     messages = [("system", SYSTEM_PROMPT), ("human", user_prompt)]
@@ -506,7 +551,19 @@ def judge_document(
                 confidence=raw.confidence,
             )
         )
-    return results
+
+    judge_result = JudgeDocumentResult(results)
+    # Gate applied here, not left to the model's own compliance with the
+    # SYSTEM_PROMPT's "set to null if everything is satisfied" instruction
+    # -- this audit's OWN post-confidence-gate verdicts are the single
+    # source of truth for whether anything is still open, not the
+    # pre-audit `specifications` list this call was handed (a spec the
+    # sparse pass flagged unsatisfied that this audit's full-text read
+    # upgrades to "satisfied" must NOT still be treated as an open gap).
+    reasoning = getattr(response, "reasoning", None)
+    if reasoning and any(r.verdict != "satisfied" for r in results):
+        judge_result.reasoning = reasoning
+    return judge_result
 
 
 def _apply_confidence_gate(

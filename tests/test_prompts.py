@@ -175,3 +175,61 @@ def test_build_user_prompt_reference_documents_and_loan_facts_can_coexist():
     assert "REFERENCE DOCUMENT" in prompt
     assert "670000" in prompt
     assert "Acme Title Co." in prompt
+
+
+# --- `reasons_needed` / `specifications_satisfied` (reasoning
+# context, see docs/ocr-auditor-document-reasoning-spec.md) ----------------
+
+
+def test_system_prompt_instructs_reasoning_generation_rules():
+    prompt_lower = SYSTEM_PROMPT.lower()
+    assert "reasoning" in prompt_lower
+    assert "2 sentences" in prompt_lower
+    assert "null" in prompt_lower
+
+
+def test_build_user_prompt_omits_reasons_needed_and_satisfied_blocks_by_default():
+    prompt = build_user_prompt(
+        document_type="Purchase Contract",
+        ocr_text="some OCR text",
+        specifications=["spec A"],
+    )
+    assert "WHY THIS DOCUMENT IS REQUIRED" not in prompt
+    assert "ALREADY CONFIRMED BY AN EARLIER PASS" not in prompt
+
+
+def test_build_user_prompt_renders_reasons_needed_and_satisfied_blocks_when_supplied():
+    prompt = build_user_prompt(
+        document_type="Closing Protection Letter",
+        ocr_text="some OCR text",
+        specifications=["Covers the closing agent handling this transaction"],
+        reasons_needed=[
+            "Wholesale transactions require a Closing Protection Letter "
+            "protecting the lender against closing-agent errors or fraud"
+        ],
+        specifications_satisfied=["Issued by the title insurance underwriter"],
+    )
+    assert "WHY THIS DOCUMENT IS REQUIRED" in prompt
+    assert "closing-agent errors or fraud" in prompt
+    assert "ALREADY CONFIRMED BY AN EARLIER PASS" in prompt
+    assert "Issued by the title insurance underwriter" in prompt
+    # Both blocks must come before the OCR text, same as the other
+    # additive context blocks.
+    assert prompt.index("WHY THIS DOCUMENT IS REQUIRED") < prompt.index(
+        "=== OCR TEXT START ==="
+    )
+    assert prompt.index("ALREADY CONFIRMED BY AN EARLIER PASS") < prompt.index(
+        "=== OCR TEXT START ==="
+    )
+
+
+def test_build_user_prompt_skips_empty_reasons_needed_and_satisfied_entries():
+    prompt = build_user_prompt(
+        document_type="Purchase Contract",
+        ocr_text="some OCR text",
+        specifications=["spec A"],
+        reasons_needed=["", None],
+        specifications_satisfied=["", None],
+    )
+    assert "WHY THIS DOCUMENT IS REQUIRED" not in prompt
+    assert "ALREADY CONFIRMED BY AN EARLIER PASS" not in prompt

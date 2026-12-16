@@ -59,12 +59,22 @@ class PendingAudit:
     borrower: Optional[str] = None
     loan_facts: Optional[dict] = None
     reference_documents: Optional[list[ReferenceDocument]] = None
+    # Opt-in, context for `reasoning` only -- see
+    # docs/ocr-auditor-document-reasoning-spec.md and
+    # contracts.py's AuditRequest.reasons_needed/.specifications_satisfied.
+    reasons_needed: Optional[list[str]] = None
+    specifications_satisfied: Optional[list[str]] = None
     ocr_text: Optional[str] = None
     ocr_is_partial: bool = False
     ocr_whisper_metadata: dict = field(default_factory=dict)
     reference_texts: dict = field(default_factory=dict)
     fetch_error: Optional[str] = None
     verdicts: list[SpecVerdict] = field(default_factory=list)
+    # Populated by `_judge_node` from `judge_document()`'s
+    # `JudgeDocumentResult.reasoning` -- stays None for the
+    # fetch-failed/dry_run paths (`_unresolved_verdicts()`), same as a
+    # document that was never actually judged having nothing to explain.
+    reasoning: Optional[str] = None
 
     def to_result(self) -> DocumentAuditResult:
         return DocumentAuditResult(
@@ -75,6 +85,7 @@ class PendingAudit:
             fetched=self.fetch_error is None,
             error=self.fetch_error,
             verdicts=self.verdicts,
+            reasoning=self.reasoning,
         )
 
 
@@ -112,6 +123,8 @@ def _prepare_node(state: AuditorState) -> AuditorState:
             borrower=req.borrower,
             loan_facts=req.loan_facts,
             reference_documents=req.reference_documents,
+            reasons_needed=req.reasons_needed,
+            specifications_satisfied=req.specifications_satisfied,
         )
         for req in state["audit_requests"]
     ]
@@ -221,7 +234,7 @@ def _make_judge_node(model: str, llm, dry_run: bool):
                 item.verdicts = _unresolved_verdicts(item)
                 continue
 
-            item.verdicts = judge_document(
+            result = judge_document(
                 document_type=item.document_type,
                 ocr_text=item.ocr_text or "",
                 specifications=item.specifications,
@@ -231,7 +244,11 @@ def _make_judge_node(model: str, llm, dry_run: bool):
                 whisper_metadata=item.ocr_whisper_metadata,
                 loan_facts=item.loan_facts,
                 reference_documents=item.reference_texts or None,
+                reasons_needed=item.reasons_needed,
+                specifications_satisfied=item.specifications_satisfied,
             )
+            item.verdicts = result
+            item.reasoning = result.reasoning
         return state
 
     return _judge_node

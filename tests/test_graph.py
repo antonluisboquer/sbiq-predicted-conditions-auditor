@@ -8,6 +8,17 @@ from ocr_auditor.graph import _combine_ocr_results, run_audit
 from ocr_auditor.judge import JudgeResponse, RawVerdict
 from ocr_auditor.ocr_fetcher import LocalDirOCRTextFetcher, OCRTextResult
 
+
+class _FakeLLM:
+    """Same duck-typed stand-in as tests/test_judge.py's -- just needs
+    `.invoke(messages) -> JudgeResponse`."""
+
+    def __init__(self, response: JudgeResponse):
+        self._response = response
+
+    def invoke(self, messages):
+        return self._response
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -368,3 +379,103 @@ def test_run_audit_main_document_unaffected_when_reference_document_fetch_fails(
     assert result.error is None
     assert len(result.verdicts) == 1
     assert "REFERENCE DOCUMENT" not in llm.prompts[0]
+
+
+# --- `reasoning` (docs/ocr-auditor-document-reasoning-spec.md) ---
+
+PURCHASE_CONTRACT_KEY = "clients/x/jobs/y/blobs/z/ocr/c5f7e0a2-b8ba-4533-8404-db9ba33e0b36.txt"
+
+
+def test_run_audit_attaches_reasoning_to_the_matching_result():
+    fetcher = LocalDirOCRTextFetcher(FIXTURES / "ocr_texts")
+    llm = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="unsatisfied",
+                    evidence_quote=None,
+                    confidence=0.1,
+                    reasoning="n/a",
+                )
+            ],
+            reasoning="The key gap is X.",
+        )
+    )
+    request = AuditRequest(
+        bucket="tasktile-staging",
+        key=PURCHASE_CONTRACT_KEY,
+        document_type="Purchase Contract",
+        specifications_unsatisfied=["spec A"],
+    )
+
+    report = run_audit(audit_requests=[request], fetcher=fetcher, llm=llm, dry_run=False)
+
+    assert report.document_results[0].reasoning == "The key gap is X."
+
+
+def test_run_audit_reasoning_is_none_when_fully_satisfied():
+    fetcher = LocalDirOCRTextFetcher(FIXTURES / "ocr_texts")
+    llm = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="satisfied",
+                    evidence_quote="quote",
+                    confidence=0.95,
+                    reasoning="clear",
+                )
+            ],
+            reasoning="Should be dropped -- nothing is open.",
+        )
+    )
+    request = AuditRequest(
+        bucket="tasktile-staging",
+        key=PURCHASE_CONTRACT_KEY,
+        document_type="Purchase Contract",
+        specifications_unsatisfied=["spec A"],
+    )
+
+    report = run_audit(audit_requests=[request], fetcher=fetcher, llm=llm, dry_run=False)
+
+    assert report.document_results[0].reasoning is None
+
+
+def test_run_audit_reasoning_is_none_on_fetch_failure():
+    """A document that was never actually judged (fetch failed) has
+    nothing to explain -- same `_unresolved_verdicts()` path as dry_run."""
+    fetcher = LocalDirOCRTextFetcher(FIXTURES / "ocr_texts")
+    request = AuditRequest(
+        bucket="tasktile-staging",
+        key="clients/x/jobs/y/blobs/z/ocr/does-not-exist.txt",
+        document_type="Purchase Contract",
+        specifications_unsatisfied=["spec A"],
+    )
+
+    report = run_audit(audit_requests=[request], fetcher=fetcher, dry_run=False)
+
+    result = report.document_results[0]
+    assert result.fetched is False
+    assert result.reasoning is None
+
+
+def test_run_audit_passes_reasons_needed_and_specifications_satisfied_through_to_the_judge_prompt():
+    fetcher = LocalDirOCRTextFetcher(FIXTURES / "ocr_texts")
+    llm = _RecordingLLM()
+    request = AuditRequest(
+        bucket="tasktile-staging",
+        key=PURCHASE_CONTRACT_KEY,
+        document_type="Purchase Contract",
+        specifications_unsatisfied=["spec A"],
+        reasons_needed=["Required for every loan, regardless of scenario"],
+        specifications_satisfied=["Already-confirmed spec text"],
+    )
+
+    run_audit(audit_requests=[request], fetcher=fetcher, llm=llm, dry_run=False)
+
+    assert len(llm.prompts) == 1
+    assert "Required for every loan, regardless of scenario" in llm.prompts[0]
+    assert "Already-confirmed spec text" in llm.prompts[0]

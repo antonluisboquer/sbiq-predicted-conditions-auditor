@@ -170,6 +170,37 @@ class AuditRequest(BaseModel):
             "prompt."
         ),
     )
+    specifications_satisfied: Optional[list[str]] = Field(
+        default=None,
+        description=(
+            "Opt-in. Already-confirmed specification text for this same "
+            "document_request from predicted-conditions' own first "
+            "(sparse-metadata) pass -- NOT re-verified by this auditor "
+            "against the OCR text. Context for `reasoning` only "
+            "(see docs/ocr-auditor-document-reasoning-spec.md): lets that "
+            "paragraph mention what's already confirmed without implying "
+            "this auditor itself re-checked it. Mirrors "
+            "predicted-conditions' own satisfied_specifications/"
+            "satisfied_requirements split. Omitted/empty preserves exact "
+            "prior behavior (reasoning, if generated, only draws "
+            "on this audit's own verdicts)."
+        ),
+    )
+    reasons_needed: Optional[list[str]] = Field(
+        default=None,
+        description=(
+            "Opt-in. Why this document is required at all (e.g. "
+            "'Wholesale transactions require a Closing Protection Letter "
+            "protecting the lender against closing-agent errors or "
+            "fraud'), joined from predicted-conditions' own "
+            "document_request.reasons_needed. Context for "
+            "`reasoning` only -- see "
+            "docs/ocr-auditor-document-reasoning-spec.md. Omitted means "
+            "the reasoning paragraph (if generated) skips the "
+            "why-it's-required opening clause, same as before this field "
+            "existed."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -228,6 +259,23 @@ class DocumentAuditResult(BaseModel):
     fetched: bool
     error: Optional[str] = None
     verdicts: list[SpecVerdict] = Field(default_factory=list)
+    reasoning: Optional[str] = Field(
+        default=None,
+        description=(
+            "One short (2-3 sentence) document-level paragraph in the "
+            "same style as predicted-conditions' own dr['reasoning'] / "
+            "display['reasoning'] -- see "
+            "docs/ocr-auditor-document-reasoning-spec.md. Populated ONLY "
+            "when this document has at least one 'unsatisfied' or "
+            "'needs_review' verdict after THIS audit's own judging -- a "
+            "document the audit fully clears has nothing left to "
+            "explain, same as predicted-conditions' own "
+            "only-generate-when-something-is-still-open trigger. None "
+            "when every verdict came back 'satisfied', when the document "
+            "couldn't be fetched/judged at all, or when the model didn't "
+            "produce one."
+        ),
+    )
 
 
 class AuditReport(BaseModel):

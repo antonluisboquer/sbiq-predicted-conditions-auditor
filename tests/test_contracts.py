@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from ocr_auditor.contracts import AuditRequest
+from ocr_auditor.contracts import AuditRequest, DocumentAuditResult
 
 
 def test_audit_request_defaults():
@@ -145,3 +145,39 @@ def test_audit_request_reference_documents_accepts_list_shaped_key():
         ],
     )
     assert req.reference_documents[0].key == ["a/b/part1.txt", "a/b/part2.txt"]
+
+
+# --- `reasons_needed` / `specifications_satisfied` / `reasoning`
+# (see docs/ocr-auditor-document-reasoning-spec.md) -------------------------
+
+
+def test_audit_request_reasons_needed_and_specifications_satisfied_default_to_none():
+    req = AuditRequest(bucket="tasktile-staging", key="a/b/c.txt")
+    assert req.reasons_needed is None
+    assert req.specifications_satisfied is None
+
+
+def test_audit_request_accepts_reasons_needed_and_specifications_satisfied():
+    req = AuditRequest(
+        bucket="tasktile-staging",
+        key="a/b/c.txt",
+        reasons_needed=["Wholesale transactions require this letter"],
+        specifications_satisfied=["Names the lender as the party protected"],
+    )
+    assert req.reasons_needed == ["Wholesale transactions require this letter"]
+    assert req.specifications_satisfied == ["Names the lender as the party protected"]
+
+
+def test_document_audit_result_reasoning_defaults_to_none():
+    result = DocumentAuditResult(bucket="tasktile-staging", key="a/b/c.txt", fetched=True)
+    assert result.reasoning is None
+
+
+def test_document_audit_result_accepts_reasoning():
+    result = DocumentAuditResult(
+        bucket="tasktile-staging",
+        key="a/b/c.txt",
+        fetched=True,
+        reasoning="The key gap is X.",
+    )
+    assert result.reasoning == "The key gap is X."

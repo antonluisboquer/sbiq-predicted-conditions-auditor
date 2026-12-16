@@ -1,6 +1,7 @@
 import pytest
 
 from ocr_auditor.judge import (
+    JudgeDocumentResult,
     JudgeResponse,
     RawVerdict,
     _get_fallback_llm,
@@ -644,3 +645,188 @@ def test_judge_document_does_not_double_fallback_when_already_on_openrouter_over
             specifications=["spec A"],
             llm=primary,
         )
+
+
+# --- `reasoning` (docs/ocr-auditor-document-reasoning-spec.md) ---
+
+
+def test_judge_document_result_is_still_a_plain_list_for_existing_call_sites():
+    """`JudgeDocumentResult` must keep behaving exactly like the
+    `list[SpecVerdict]` every existing call site (and every test above)
+    already treats it as -- indexing, len(), iteration, equality against a
+    plain list."""
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="satisfied",
+                    evidence_quote="quote",
+                    confidence=0.95,
+                    reasoning="clear",
+                ),
+            ]
+        )
+    )
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=["spec A"],
+        llm=fake,
+    )
+    assert isinstance(results, JudgeDocumentResult)
+    assert isinstance(results, list)
+    assert len(results) == 1
+    assert results[0].verdict == "satisfied"
+    assert [r.specification for r in results] == ["spec A"]
+
+
+def test_judge_reasoning_is_none_when_everything_is_satisfied():
+    """Mirrors predicted-conditions' own trigger: a document this audit
+    itself fully clears has nothing left to explain, even if the model
+    returned non-null reasoning text anyway."""
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="satisfied",
+                    evidence_quote="quote",
+                    confidence=0.95,
+                    reasoning="clear",
+                ),
+            ],
+            reasoning="The model wrote something anyway.",
+        )
+    )
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=["spec A"],
+        llm=fake,
+    )
+    assert results.reasoning is None
+
+
+def test_judge_reasoning_is_kept_when_a_verdict_is_still_open():
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="unsatisfied",
+                    evidence_quote=None,
+                    confidence=0.1,
+                    reasoning="no evidence",
+                ),
+            ],
+            reasoning="The key gap is X.",
+        )
+    )
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=["spec A"],
+        llm=fake,
+    )
+    assert results.reasoning == "The key gap is X."
+
+
+def test_judge_reasoning_gate_uses_this_audit_s_own_verdicts_not_the_pre_audit_list():
+    """A spec the sparse pass flagged unsatisfied (hence it being in the
+    `specifications` list at all) that THIS audit's full-text read
+    upgrades to "satisfied" must not keep reasoning alive just
+    because the pre-audit list implied something was open."""
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="satisfied",
+                    evidence_quote="now clearly supported",
+                    confidence=0.99,
+                    reasoning="full text actually shows this",
+                ),
+            ],
+            reasoning="Stale reasoning the model shouldn't have written.",
+        )
+    )
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=["spec A"],  # pre-audit sparse pass flagged this unsatisfied
+        llm=fake,
+    )
+    assert results[0].verdict == "satisfied"
+    assert results.reasoning is None
+
+
+def test_judge_reasoning_is_none_when_model_omits_it():
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="unsatisfied",
+                    evidence_quote=None,
+                    confidence=0.1,
+                    reasoning="no evidence",
+                ),
+            ],
+            # reasoning omitted entirely -- defaults to None.
+        )
+    )
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=["spec A"],
+        llm=fake,
+    )
+    assert results.reasoning is None
+
+
+def test_judge_reasoning_context_is_passed_through_to_prompt():
+    """reasons_needed/specifications_satisfied are forwarded into the user
+    prompt the LLM actually sees, not silently dropped."""
+    fake = _FakeLLM(
+        JudgeResponse(
+            verdicts=[
+                RawVerdict(
+                    index=1,
+                    specification="spec A",
+                    verdict="unsatisfied",
+                    evidence_quote=None,
+                    confidence=0.1,
+                    reasoning="no evidence",
+                ),
+            ]
+        )
+    )
+    judge_document(
+        document_type="Closing Protection Letter",
+        ocr_text="irrelevant",
+        specifications=["spec A"],
+        llm=fake,
+        reasons_needed=["Wholesale transactions require this letter"],
+        specifications_satisfied=["Names the lender as the party protected"],
+    )
+    user_prompt = fake.last_messages[1][1]
+    assert "Wholesale transactions require this letter" in user_prompt
+    assert "Names the lender as the party protected" in user_prompt
+
+
+def test_judge_document_with_no_specifications_returns_empty_judge_document_result():
+    results = judge_document(
+        document_type="Purchase Contract",
+        ocr_text="irrelevant",
+        specifications=[],
+        llm=_FakeLLM(JudgeResponse(verdicts=[])),
+    )
+    assert isinstance(results, JudgeDocumentResult)
+    assert results == []
+    assert results.reasoning is None
