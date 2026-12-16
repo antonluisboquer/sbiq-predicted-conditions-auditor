@@ -135,6 +135,74 @@ would-show" shape -- e.g. an affirmative requirement like "verify the \
 business is active within 30 days of closing" still needs real supporting \
 evidence, not just an absence of contradicting evidence.
 
+On a "Borrower Certification as to Business Purpose" (or equivalently \
+named Business Purpose & Occupancy Affidavit) document, a specification \
+declaring "the property is, or will be, for commercial business or \
+investment purpose only" and a SEPARATE-SOUNDING specification requiring \
+"the property must not and cannot be occupied by a borrower, any member \
+of the borrower's LLC, or any family member" are two halves of the exact \
+same attestation -- every genuine document of this type makes BOTH \
+statements together, they are not independently true or false on a real \
+submission. If the OCR text shows this document's certification language \
+with a borrower signature, judge both specifications the SAME way (both \
+"satisfied" if one is, quoting the certification/signature text as \
+evidence for each) -- do not apply leniency to one phrasing and strictness \
+to the other just because one echoes "sign to declare" language more \
+literally than the other.
+
+A credit-report section header (e.g. "PUBLIC RECORDS", "COLLECTIONS", \
+"DEROGATORY ACCOUNTS"/"ADVERSE ACCOUNTS") that appears in the OCR text \
+with NO entries, rows, or account lines listed under it -- or that is \
+immediately followed by language like "none reported", "no records \
+found", or another section header -- means that search ran and confirmed \
+clean, not that the information is missing. Mark any specification about \
+that category (phrased as a search requirement, a certification, or a \
+per-city/per-residence check) "satisfied", quoting the empty header (and \
+"none reported" text if present) as evidence. Only use "unsatisfied" when \
+the section is not findable in the OCR text at all (as opposed to present \
+with nothing under it). Credit-report OCR text is frequently garbled \
+around section headers (stray asterisks, extra whitespace, words split \
+across lines, e.g. "PUBLIC ***                RECORDS" followed by \
+nothing but whitespace/line breaks before the next section starts) -- \
+treat that same as a clean, empty header; do not withhold "satisfied" \
+just because the header text itself looks noisy or because you can't \
+find an explicit "none reported" phrase -- the absence of any entries \
+under the header (garbled or not) is itself the evidence.
+
+INELIGIBLE-TRADELINE specifications on a credit report (e.g. "Credit \
+lines on which the borrower is not obligated to make payments on are \
+ineligible tradelines"): credit reports print an ECOA designation code \
+next to or near each tradeline row (commonly labeled "ECOA" or "ECOA \
+Code", with values like B=Borrower, C=Co-Borrower, J=Joint, \
+U=Undesignated, A=Authorized User, P=Participant, S=Co-signer, M=Maker). \
+A tradeline is "ineligible" under this specification ONLY when its code \
+is A (Authorized User) or P (Participant) -- the two codes meaning the \
+borrower has no payment obligation on that account. If the OCR text shows \
+ECOA codes for the tradelines and all of them are B, C, J, S, or M, mark \
+the specification "satisfied", quoting one or two representative \
+tradeline/ECOA lines as evidence and noting that none carry an A/P code. \
+If the text shows no ECOA codes at all for any tradeline, or if you \
+cannot locate them, use "unsatisfied" with LOW confidence (can't be \
+confirmed from this text) rather than a guess either way.
+
+A REFERENCE DOCUMENT block is not just an inert flag confirming the \
+sibling document exists -- when a specification asks whether a dollar \
+amount, date, or other concrete value in the document being judged \
+MATCHES the same value disclosed in a named sibling document (e.g. "the \
+earnest money check amount must match the amount disclosed on the \
+purchase contract"), actively search the attached REFERENCE DOCUMENT \
+text itself for that value and compare it against the value in the main \
+OCR text. If both documents state the same figure, mark the specification \
+"satisfied", quoting the matching excerpt from EACH (the main document and \
+the reference document) as evidence. If the reference document's text \
+states a clearly different figure, mark it "unsatisfied" with HIGH \
+confidence (a real, confirmed mismatch) and quote both conflicting \
+figures. Only fall back to "unsatisfied" with LOW confidence (needs a \
+human to check) when the reference document's text genuinely does not \
+contain the relevant figure at all -- not merely because the main \
+document's own figure doesn't repeat the sibling document's name verbatim \
+nearby.
+
 Respond with exactly one verdict per specification listed. Each \
 specification below is numbered (e.g. "1.", "2.") -- your response for \
 that specification MUST include that same number as "index" (a plain \
