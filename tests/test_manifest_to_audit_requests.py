@@ -93,6 +93,66 @@ def test_convert_without_document_type_filter_skips_unresolvable_and_empty_ids(
     assert types == {"Purchase Contract", "EMD Docs"}
 
 
+def test_convert_falls_back_to_appraisal_report_for_fnma_form_1007():
+    """Round-8 UAT (loan 92300220661): "FNMA Form 1007" can have zero
+    document_ids of its own -- the Single Family Comparable Rent Schedule
+    is produced inside the Appraisal Report's own PDF, never submitted as
+    its own separate document. Without the _PRIMARY_DOCUMENT_FALLBACK
+    carve-out, this request would be silently skipped (no document_ids to
+    resolve) and never judged at all; with it, convert() falls back to
+    whatever Appraisal Report document_ids exist in the manifest."""
+    manifest = {
+        "documents": [
+            {
+                "id": "appraisal-doc-1",
+                "category": {"category_name": "Appraisal Report"},
+                "source": {
+                    "bucket": "tasktile-staging",
+                    "key": "clients/c/jobs/j/blobs/b1/documents/appraisal-doc-1.pdf",
+                },
+            },
+        ]
+    }
+    final_output = {
+        "document_requests": [
+            {
+                "document_type": "FNMA Form 1007",
+                "document_ids": [],
+                "specifications_unsatisfied": [
+                    "Single Family Comparable Rent Schedule completed by the appraiser",
+                ],
+            }
+        ]
+    }
+
+    audit_requests = convert(final_output, manifest, document_type=None)
+
+    assert len(audit_requests) == 1
+    req = audit_requests[0]
+    assert req["document_type"] == "FNMA Form 1007"
+    assert req["bucket"] == "tasktile-staging"
+    assert req["key"] == "clients/c/jobs/j/blobs/b1/ocr/appraisal-doc-1.txt"
+
+
+def test_convert_fnma_form_1007_still_skipped_when_no_appraisal_report_either():
+    """The fallback only helps when an Appraisal Report IS resolvable in
+    this same manifest -- if there's genuinely no appraisal at all, FNMA
+    Form 1007 is still correctly skipped (same as before this fix)."""
+    manifest = {"documents": []}
+    final_output = {
+        "document_requests": [
+            {
+                "document_type": "FNMA Form 1007",
+                "document_ids": [],
+                "specifications_unsatisfied": ["spec"],
+            }
+        ]
+    }
+
+    audit_requests = convert(final_output, manifest, document_type=None)
+    assert audit_requests == []
+
+
 def test_convert_combines_multiple_document_ids_into_single_list_key():
     """A document_request with >1 resolvable document_ids used to become
     one independent AuditRequest per document_id, each re-judged against

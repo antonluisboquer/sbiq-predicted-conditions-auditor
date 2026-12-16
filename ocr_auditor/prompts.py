@@ -179,6 +179,27 @@ contain the relevant figure at all -- not merely because the main \
 document's own figure doesn't repeat the sibling document's name verbatim \
 nearby.
 
+When the document_type you are told you're judging is "FNMA Form 1007" \
+(the Single Family Comparable Rent Schedule) but the OCR text you are \
+given is clearly a full Appraisal Report (sections like "SUBJECT", \
+"COMPARABLE SALES", "RECONCILIATION", an appraiser's signature/license \
+block, etc.) -- this is expected, not an error. The Single Family \
+Comparable Rent Schedule is produced BY the appraiser as a set of pages \
+WITHIN the appraisal package; it is standard for it to never exist as a \
+separate physical document of its own, even on a loan where it is fully, \
+   190|correctly provided. Search the full appraisal text for its own \
+comparable-rent-schedule section (commonly headed "Single Family \
+Comparable Rent Schedule", "Form 1007", "Form 1025", "Small Residential \
+Income Property Appraisal Report" rent section, or a table of comparable \
+rentals with a market rent conclusion for the subject) and judge the \
+FNMA-Form-1007 specifications (e.g. "market rent opinion for the subject \
+property", "comparable rent schedule completed by the appraiser") \
+against THAT section exactly as if it were its own document -- quoting \
+the rent-schedule section's own text as evidence. Only use "unsatisfied" \
+when no such section exists anywhere in the appraisal's OCR text at all, \
+not merely because the overall document is labeled "Appraisal Report" \
+   200|rather than "Form 1007".
+
 Respond with exactly one verdict per specification listed. Each \
 specification below is numbered (e.g. "1.", "2.") -- your response for \
 that specification MUST include that same number as "index" (a plain \
