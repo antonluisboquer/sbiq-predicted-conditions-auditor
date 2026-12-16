@@ -527,6 +527,25 @@ _MANIFEST_ONLY_REFERENCE_TYPES: frozenset[str] = frozenset(
     {"Closing Disclosure", "Mortgage Note"}
 )
 
+# Round-8 UAT (16 Dec 2026, loan 92300220661, "FNMA Form 1007" -- "Already
+# in file, still open"): unlike every other document_type above, this one
+# can have ZERO `document_ids` of its own even when fully satisfied, by
+# design -- the Single Family Comparable Rent Schedule (FNMA Form 1007)
+# is produced BY the appraiser as a set of pages inside the Appraisal
+# Report's own PDF, never submitted as its own separate physical
+# document. predicted-conditions' document_requests tracks "FNMA Form
+# 1007" as its own condition anyway (so it can be graded/ranked on its
+# own terms), which means it never gets matched to any submitted document
+# and `convert()`'s normal `if not resolved: continue` (see below) would
+# silently skip it forever -- no AuditRequest is ever even created for
+# it, so the judge never gets a chance to look. When that happens, fall
+# back to judging it against whatever Appraisal Report IS resolvable for
+# this loan (manifest category lookup, same mechanism as
+# _MANIFEST_ONLY_REFERENCE_TYPES) -- see convert()'s use of this below.
+_PRIMARY_DOCUMENT_FALLBACK: dict[str, str] = {
+    "FNMA Form 1007": "Appraisal Report",
+}
+
 
 def _find_manifest_document_ids_by_category(manifest: dict, category_name: str) -> list[str]:
     """All document ids in `manifest['documents']` whose
@@ -774,6 +793,17 @@ def convert(
         specs = [_spec_text(spec) for spec in raw_specs]
 
         resolved = _resolve_document_ids(req.get("document_ids", []), manifest, s3_client)
+        if not resolved:
+            # See _PRIMARY_DOCUMENT_FALLBACK's docstring -- some
+            # document_types (FNMA Form 1007) are legitimately satisfied
+            # by a document that was never tracked as THEIR OWN
+            # document_ids (the evidence lives inside a different
+            # document_type's own physical file). Without this, such a
+            # request is silently dropped and never judged at all.
+            fallback_type = _PRIMARY_DOCUMENT_FALLBACK.get(req_doc_type)
+            if fallback_type:
+                fallback_doc_ids = _find_manifest_document_ids_by_category(manifest, fallback_type)
+                resolved = _resolve_document_ids(fallback_doc_ids, manifest, s3_client)
         if not resolved:
             continue
 
