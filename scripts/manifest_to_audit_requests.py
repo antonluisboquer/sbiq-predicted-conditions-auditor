@@ -519,6 +519,13 @@ _CROSS_REFERENCE_RULES: dict[str, list[str]] = {
     "Non QM Bank Statement Analysis Worksheet": ["Closing Disclosure", "Mortgage Note"],
 }
 
+# Attached IN ADDITION to the first-match rule above, not as a fallback.
+# A worksheet's self-employment length, 2-year employment history and
+# citizenship specs are answered by the 1003, never by the worksheet itself.
+_ADDITIONAL_REFERENCES: dict[str, list[str]] = {
+    "Non QM Bank Statement Analysis Worksheet": ["Initial Loan Application (1003)"],
+}
+
 # Candidate types above that are source documents only -- never their own
 # graded `document_requests` condition -- so `_build_reference_index` must
 # look them up directly by manifest `category.category_name` instead of
@@ -643,7 +650,12 @@ def _build_reference_index(
     since they're never their own graded `document_requests` entry (see
     that constant's docstring) -- there is no `document_ids` list on any
     `raw_requests` entry to read for them."""
-    needed_types = {dt for candidates in _CROSS_REFERENCE_RULES.values() for dt in candidates}
+    needed_types = {
+        dt
+        for rules in (_CROSS_REFERENCE_RULES, _ADDITIONAL_REFERENCES)
+        for candidates in rules.values()
+        for dt in candidates
+    }
     if canonical_rules:
         for req in raw_requests:
             for spec in req.get("specifications_unsatisfied", req.get("specifications", [])):
@@ -853,6 +865,8 @@ def convert(
         for candidate_type in _CROSS_REFERENCE_RULES.get(req_doc_type, []):
             if _add_reference(candidate_type):
                 break  # first available candidate wins, see rule docstring
+        for candidate_type in _ADDITIONAL_REFERENCES.get(req_doc_type, []):
+            _add_reference(candidate_type)
 
         if canonical_rules:
             for spec_text in specs:

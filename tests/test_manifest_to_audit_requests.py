@@ -1065,3 +1065,27 @@ def test_convert_omits_loan_facts_key_when_nothing_extracted(final_output, manif
     empty loan_facts key added."""
     audit_requests = convert(final_output, manifest, document_type="Purchase Contract")
     assert "loan_facts" not in audit_requests[0]
+
+
+def test_convert_sends_all_worksheets_with_the_1003_as_an_extra_reference():
+    def doc(doc_id, category=""):
+        key = f"clients/c/jobs/j/blobs/b-{doc_id}/documents/{doc_id}.pdf"
+        return {"id": doc_id, "category": {"category_name": category},
+                "source": {"bucket": "tasktile-prod", "key": key}}
+
+    worksheet = "Non QM Bank Statement Analysis Worksheet"
+    final_output = {"document_requests": [
+        {"document_type": worksheet, "document_ids": ["w1", "w2", "w3"],
+         "specifications": [{"text": "Foreign Nationals are ineligible."}]},
+        {"document_type": "Initial Loan Application (1003)", "document_ids": ["app"],
+         "specifications": []},
+    ]}
+    manifest = {"documents": [doc(i) for i in ("w1", "w2", "w3", "app")]
+                + [doc("cd", "Closing Disclosure")]}
+
+    [req] = convert(final_output, manifest, document_type=worksheet)
+
+    assert [k.rsplit("/", 1)[1] for k in req["key"]] == ["w1.txt", "w2.txt", "w3.txt"]
+    assert [r["label"] for r in req["reference_documents"]] == [
+        "Closing Disclosure", "Initial Loan Application (1003)",
+    ]

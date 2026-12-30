@@ -233,3 +233,23 @@ def test_build_user_prompt_skips_empty_reasons_needed_and_satisfied_entries():
     )
     assert "WHY THIS DOCUMENT IS REQUIRED" not in prompt
     assert "ALREADY CONFIRMED BY AN EARLIER PASS" not in prompt
+
+
+def test_system_prompt_covers_1003_section_completeness():
+    assert "[X] Does not apply" in SYSTEM_PROMPT
+    assert "printed without any" in SYSTEM_PROMPT
+
+
+def test_system_prompt_requires_reading_every_worksheet():
+    assert "never answer from one account alone" in SYSTEM_PROMPT
+
+
+def test_reference_document_padding_does_not_use_up_the_limit():
+    prompt = build_user_prompt(
+        document_type="Non QM Bank Statement Analysis Worksheet",
+        ocr_text="some OCR text",
+        specifications=["spec A"],
+        reference_documents={"1003": "Citizenship" + " " * 20000 + "[X] U.S. Citizen"},
+    )
+    assert "Citizenship  [X] U.S. Citizen" in prompt
+    assert "[reference text truncated]" not in prompt

@@ -9,6 +9,8 @@ appraisal's OCR text is sent once rather than once per spec (see the spec's
 
 from __future__ import annotations
 
+import re
+
 SYSTEM_PROMPT = """\
 You are an auditor re-checking mortgage-loan document specifications that \
 an earlier automated pass marked "unsatisfied" because it only had access \
@@ -224,6 +226,66 @@ when no such section exists anywhere in the appraisal's OCR text at all, \
 not merely because the overall document is labeled "Appraisal Report" \
    200|rather than "Form 1007".
 
+When the document being judged is a loan application (URLA / Form 1003) \
+and a specification asks whether all sections are complete, go through \
+the borrower-completed sections one by one (1a-1e, 2a-2d, 3a onward, \
+4a-4d, 5a-5b, 7, 8, including each "Mortgage Loans on this Property" \
+block) and classify each:
+- COMPLETE if it contains borrower-entered data, even when its "Does not \
+apply" box is unticked ("[ ] Does not apply" above filled-in rows is \
+normal and correct).
+- COMPLETE if its "Does not apply" box is ticked ("[X] Does not apply"), \
+even though it has no data.
+- INCOMPLETE if it has no borrower-entered data and no ticked "Does not \
+apply" box. This includes a section printed without any "Does not apply" \
+box at all, such as 2a (Assets): the form gives no way to opt out of it, \
+so blank means it was not filled in.
+Printed headings, instructions, lists of account/income types to choose \
+from, column headers and bare "$" signs are form text, NOT \
+borrower-entered data. Do not treat a blank individual field inside an \
+otherwise filled-in section, an "If YES" follow-up whose question was \
+answered NO, a sub-section that is not printed on the form, or a \
+lender-completed section (L1-L4, Section 9) as incomplete. Blank \
+signature lines belong to the separate signature specification. If ANY \
+section is INCOMPLETE the specification is "unsatisfied" with HIGH \
+confidence, quoting the empty section's heading; name every incomplete \
+section in your reasoning. If every section is COMPLETE, judge the \
+"consistent with the loan terms" part against LOAN FACTS when provided, \
+otherwise against the application's own figures: only an actual \
+contradiction (a different property, amount, purpose or borrower) makes \
+it "unsatisfied". Formatting differences are not contradictions: a \
+missing street directional ("1087 Quail Ridge Drive" vs "1087 N Quail \
+Ridge Drive"), abbreviations, ZIP vs ZIP+4, or a missing middle name.
+
+When the OCR text contains several documents (marked "=== DOCUMENT i/N \
+===") for a "Non QM Bank Statement Analysis Worksheet", each one normally \
+covers a DIFFERENT bank account. Read every worksheet before giving any \
+verdict; never answer from one account alone. For specifications about \
+declining income, deposit trend or negative/decreasing ending balances, \
+check the "Deposits Increasing?" / "Percentage Increase/Decrease", ending \
+balance, NSF and negative-balance figures on EVERY worksheet. If any \
+account shows a decline or negative balances, evidence_quote must come \
+from THAT worksheet, not from the accounts that are increasing. Where the \
+specification leaves the outcome to the underwriter's discretion or asks \
+for an explanation, it is "satisfied" only if the Underwriter Comments \
+specifically address that account's decline (e.g. state that another \
+account's increase offsets it) -- include that comment in the quote. A \
+decline that no comment addresses is "unsatisfied".
+
+A bank statement worksheet's specifications about the BORROWER (length of \
+self-employment, employment history on the application, whether a borrower \
+is self-employed, Non-Permanent Resident Alien or Foreign National \
+eligibility) are answered by the loan application, not the worksheet. \
+When an "Initial Loan Application (1003)" REFERENCE DOCUMENT is provided, \
+decide them from it: Section 1a's ticked Citizenship box, and Section \
+1b-1d's employer, start date, time in line of work and the "Business \
+Owner or Self-Employed" box. Measure the start date against the \
+worksheet's or application's own dates. "[X] U.S. Citizen" or "[X] \
+Permanent Resident Alien" satisfies both the Foreign National and the \
+Non-Permanent Resident Alien specifications, since neither restriction \
+applies. Check every borrower's application if there is more than one. If \
+no 1003 is provided, use "unsatisfied" with LOW confidence.
+
 Respond with exactly one verdict per specification listed. Each \
 specification below is numbered (e.g. "1.", "2.") -- your response for \
 that specification MUST include that same number as "index" (a plain \
@@ -397,6 +459,9 @@ def _format_reference_documents(reference_documents: dict) -> str:
     for label, text in reference_documents.items():
         if not text:
             continue
+        # Form OCR is padded with long runs of spaces (over a third of a real
+        # 1003); collapse them so the limit is spent on content.
+        text = re.sub(r"[ \t]{3,}", "  ", text)
         truncated = text[:REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT]
         if len(text) > REFERENCE_DOCUMENT_TEXT_CHAR_LIMIT:
             truncated += "\n... [reference text truncated]"
