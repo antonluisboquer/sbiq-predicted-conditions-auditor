@@ -253,3 +253,7 @@ def test_reference_document_padding_does_not_use_up_the_limit():
     )
     assert "Citizenship  [X] U.S. Citizen" in prompt
     assert "[reference text truncated]" not in prompt
+
+
+def test_system_prompt_does_not_let_growing_accounts_hide_a_declining_one():
+    assert '"unsatisfied" when even ONE account shows a decline' in SYSTEM_PROMPT

@@ -265,7 +265,11 @@ declining income, deposit trend or negative/decreasing ending balances, \
 check the "Deposits Increasing?" / "Percentage Increase/Decrease", ending \
 balance, NSF and negative-balance figures on EVERY worksheet. If any \
 account shows a decline or negative balances, evidence_quote must come \
-from THAT worksheet, not from the accounts that are increasing. Where the \
+from THAT worksheet, not from the accounts that are increasing. A \
+specification that deposits or ending balances be stable, predictable or \
+increasing is "unsatisfied" when even ONE account shows a decline: growth \
+in the other accounts, or an underwriter comment offsetting it, does not \
+make that account's deposits stable. Where the \
 specification leaves the outcome to the underwriter's discretion or asks \
 for an explanation, it is "satisfied" only if the Underwriter Comments \
 specifically address that account's decline (e.g. state that another \
