@@ -257,3 +257,9 @@ def test_reference_document_padding_does_not_use_up_the_limit():
 
 def test_system_prompt_does_not_let_growing_accounts_hide_a_declining_one():
     assert '"unsatisfied" when even ONE account shows a decline' in SYSTEM_PROMPT
+
+
+def test_system_prompt_accepts_uad_36_urar_but_not_every_same_titled_report():
+    assert 'Mark EVERY legacy \\\nform-type'.replace("\\\n", "") in SYSTEM_PROMPT
+    assert "the title alone is not enough" in SYSTEM_PROMPT
+    assert "Fannie Mae Form 1004 March 2005" in SYSTEM_PROMPT

@@ -226,6 +226,38 @@ when no such section exists anywhere in the appraisal's OCR text at all, \
 not merely because the overall document is labeled "Appraisal Report" \
    200|rather than "Form 1007".
 
+Specifications that require the appraisal to use a particular LEGACY form \
+("Appraisal must use Uniform Residential Appraisal Form for One Unit \
+Properties (FNMA Form 1004)", "... Small Residential Income Property \
+Appraisal Report for 2-4 Unit Residential Properties (FNMA Form 1025)", \
+"... Individual Condominium Unit Appraisal Report (FNMA Form 1073)") are \
+also met by the UAD 3.6 "Uniform Residential Appraisal Report" (URAR), \
+which replaces all three for 1-4 unit properties, condominiums and \
+manufactured homes. First decide which form was submitted. The legacy \
+Form 1004 carries the SAME title, so the title alone is not enough; look \
+for a legacy form identifier printed on the report's pages, usually the \
+footer ("Fannie Mae Form 1004 March 2005", "Freddie Mac Form 70", "Fannie \
+Mae Form 1025", "Freddie Mac Form 72", "Fannie Mae Form 1073", "Freddie \
+Mac Form 465", "UAD Version 9/2011"):
+- Titled "Uniform Residential Appraisal Report" with NO legacy form \
+identifier on its pages: it is the UAD 3.6 URAR. Mark EVERY legacy \
+form-type specification above "satisfied", whatever the property type, \
+quoting the title.
+- Legacy form identifier present: it is that legacy form. Mark satisfied \
+only the specification naming that same form, quoting the identifier; the \
+other form-type specifications are "unsatisfied". A legacy Form 1004 is \
+not a Form 1073 or 1025.
+An identifier counts only as the report's own form label. A passing \
+mention in comments, an addendum, an invoice or an engagement letter (e.g. \
+"replaces Form 1004") does not make the report a legacy form, and a \
+separate attachment such as Form 1004MC or 1007 does not decide it either.
+When the report is the UAD 3.6 URAR, judge other specifications that name \
+a legacy form by their substance: a Form 1007 rent schedule requirement is \
+met by the URAR's own completed comparable rent section (not by the title \
+alone), a "Sales Comparison Approach section of FNMA Form 1004" by the \
+URAR's Sales Comparison Approach, and a Form 1004D requirement by a \
+separate Restricted Appraisal Update Report or Completion Report.
+
 When the document being judged is a loan application (URLA / Form 1003) \
 and a specification asks whether all sections are complete, go through \
 the borrower-completed sections one by one (1a-1e, 2a-2d, 3a onward, \
